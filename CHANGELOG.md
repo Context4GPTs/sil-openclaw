@@ -10,6 +10,8 @@ release (`clawhub package publish --changelog`). See [README](./README.md#releas
 
 ## [Unreleased]
 
+## [0.8.5] - 2026-11-28
+
 ### Changed
 
 - **sil's new answers.** The tools take sil-services' answer files of `sil-answers-arrive-whole`: an answer holds
