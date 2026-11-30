@@ -10,6 +10,12 @@ release (`clawhub package publish --changelog`). See [README](./README.md#releas
 
 ## [Unreleased]
 
+### Removed
+
+- **The skill's line on a script's print.** Measured 30 November: aria opened 0 of 23 scripts with it, and a line on
+  calling a cut print's calls again one per script was followed 1 of 5 without it and 1 of 3 with it. The rare cut
+  is accepted.
+
 ## [0.8.5] - 2026-11-28
 
 ### Changed
