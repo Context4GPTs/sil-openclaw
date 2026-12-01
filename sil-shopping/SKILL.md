@@ -34,9 +34,6 @@ the shop.
 **Pages.** An answer with `next_page` has more: send the same call again with `page: next_page`
 and nothing else changed.
 
-**Scripts.** Start every script that calls sil with `// @exec: {"max_output_tokens": 40000}`, so
-nothing it prints is cut.
-
 ## Know the buyer and the thing, before a word
 
 Before a word to the buyer, call `sil_whoami` and `shopping_user_read {}`: where they live, who they are, what
