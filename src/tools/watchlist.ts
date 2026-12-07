@@ -75,6 +75,7 @@ type Ending = "variant_gone" | "expired" | "address_gone";
 
 interface Item {
   id: string;
+  variant: Variant;
   state: State;
   /** Present once found or ended: whether the buyer was told. */
   told?: boolean;
@@ -99,7 +100,7 @@ type Settled =
 
 interface CheckBase {
   status: "ok";
-  variant: { id: string; product: string; label?: string; image?: string };
+  variant: Variant;
   when: { ship_to?: string; at_most?: Money };
 }
 
@@ -108,6 +109,14 @@ interface Offer {
   price: Money;
   url: string;
   read_on: string;
+}
+
+interface Variant {
+  id: string;
+  product_id: string;
+  product: string;
+  label?: string;
+  image?: string;
 }
 
 interface Money {
@@ -572,12 +581,13 @@ function tellTurn(checked: Settled): { message: string; toolsAllow: string[] } {
       message:
         `An item on the buyer's watchlist can be ordered now. ${here}. First call shopping_offers` +
         ` with ids ["${variant.id}"]${ask}, then show it with ${CARD_TOOL} as one offer item` +
-        " (that id as product_id and variant_id, the shop's seller_id from the offers answer), so" +
-        " the buyer gets its card and the Order link; if that tool is not there or refuses, give" +
-        " the shop's https link from the offers answer instead. The id is for those calls; in one" +
-        " or two sentences, name the product and the variant as the offers answer names them and" +
-        ` say it can now be ordered to ${to} for ${money(offer.price)} at <the shop>, as sil read` +
-        ` it on ${day(offer.read_on)}.`,
+        ` (product_id "${variant.product_id}", variant_id that variant's id, the shop's seller_id` +
+        " from the offers answer), so the buyer gets its card and the Order link; if that tool is" +
+        " not there or refuses, give the shop's https link from the offers answer instead. The" +
+        " ids are for those calls; in one or two sentences, name the product and the variant as" +
+        " the offers answer names them and say it can now be ordered to" +
+        ` ${to} for ${money(offer.price)} at <the shop>, as sil read it on` +
+        ` ${day(offer.read_on)}.`,
       toolsAllow: ["shopping_offers", CARD_TOOL],
     };
   }
