@@ -11,6 +11,8 @@ declare module "openclaw/plugin-sdk/plugin-entry" {
     /** A factory is called per agent run with that run's context; `name` declares what
      * it returns, since the host cannot read a name off a function. */
     registerTool(tool: ToolDefinition | ToolFactory, opts?: { name?: string }): void;
+    /** A Gateway-hosted service: `start` runs once the gateway is up, `stop` before it goes. */
+    registerService(service: PluginService): void;
     /**
      * Register a plugin-owned gateway RPC method, dispatched to paired
      * clients over the already-authenticated `deviceToken` WS. `scope` is
@@ -97,14 +99,69 @@ declare module "openclaw/plugin-sdk/plugin-entry" {
   }
 
   /** The host's `OpenClawPluginToolContext` (2026.9.3 `src/plugins/tool-types.ts`), cut to
-   * what sil reads. `sessionKey` is left undeclared on purpose: it carries chat handles. */
+   * what sil reads. `sessionKey` carries chat handles: it stays on the gateway, never sent to
+   * sil. */
   export interface ToolContext {
     /** The conversation's UUID, regenerated on /new and /reset. */
     sessionId?: string;
+    sessionKey?: string;
+    agentId?: string;
     activeModel?: { provider?: string; modelId?: string };
   }
 
-  export type ToolFactory = (ctx: ToolContext) => ToolDefinition;
+  /** `null` keeps the tool out of this run's tool list. */
+  export type ToolFactory = (ctx: ToolContext) => ToolDefinition | null;
+
+  export interface PluginService {
+    id: string;
+    start(ctx: ServiceContext): void | Promise<void>;
+    stop?(): void | Promise<void>;
+  }
+
+  /** `getCron()` again after a scheduler replacement: a handle rejects once replaced. */
+  export interface ServiceContext {
+    getCron?(): CronService | undefined;
+  }
+
+  /** The service's scheduler handle (2026.11.3 `src/plugins/service-cron.ts`), cut to what sil
+   * uses. */
+  export interface CronService {
+    list(opts?: { includeDisabled?: boolean }): Promise<CronJob[]>;
+    add(input: CronJobCreate): Promise<CronJob>;
+    update(id: string, patch: Partial<CronJobCreate>): Promise<CronJob>;
+    remove(id: string): Promise<{ ok: boolean; removed: boolean }>;
+  }
+
+  export type CronSchedule = { kind: "every"; everyMs: number } | { kind: "at"; at: string };
+
+  export type CronPayload =
+    | {
+      kind: "script";
+      script: string;
+      toolsAllow: readonly string[];
+      toolBudget: number;
+      timeoutSeconds: number;
+    }
+    | { kind: "agentTurn"; message: string; toolsAllow: string[] };
+
+  export interface CronJobCreate {
+    name: string;
+    agentId: string;
+    enabled?: boolean;
+    schedule: CronSchedule;
+    sessionTarget: string;
+    /** The creating conversation: where the host sends this job's own notices. */
+    sessionKey?: string;
+    payload: CronPayload;
+    delivery: { mode: "none" };
+    failureAlert?: false;
+    deleteAfterRun?: boolean;
+  }
+
+  export interface CronJob extends CronJobCreate {
+    id: string;
+    enabled: boolean;
+  }
 
   /** The host's closed operator-privilege set
    * (`src/gateway/operator-scopes.ts:4`). `operator.read` is also satisfied by

@@ -2,10 +2,10 @@
  * sil OpenClaw plugin — entry point.
  *
  * A UCP commerce plugin for sil. It registers its real tool groups — the account
- * tools (`sil_register`, `sil_whoami`, `sil_doctor`) and the twelve `shopping_*`
- * catalog tools — so they load in an OpenClaw host.
- * There is no transport, no persistent service, and no background work at
- * register time — `register()` is strictly synchronous and opens nothing.
+ * tools (`sil_register`, `sil_whoami`, `sil_doctor`), the twelve `shopping_*`
+ * catalog tools and the watchlist — so they load in an OpenClaw host.
+ * The watchlist's service starts with the gateway, never here: `register()` is
+ * strictly synchronous and opens nothing.
  *
  * `register()` MUST stay synchronous and side-effect-free beyond
  * registering tools, ensuring the data dir, reading the shopping
@@ -40,6 +40,7 @@ import { detectWiringDrift, readSilWiringFacts } from "./lib/host-wiring.js";
 import { registerCatalogTools } from "./tools/catalog.js";
 import { registerDoctorTools } from "./tools/doctor.js";
 import { registerIdentityTools } from "./tools/identity.js";
+import { registerWatchlist } from "./tools/watchlist.js";
 
 export default definePluginEntry({
   id: "sil",
@@ -84,6 +85,7 @@ export default definePluginEntry({
     registerIdentityTools(api);
     registerCatalogTools(api);
     registerDoctorTools(api);
+    registerWatchlist(api);
 
     // Not tools, and not manifest-declarable: registration is the declaration. Registering
     // a closure opens nothing, so the invariant above holds.

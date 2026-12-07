@@ -14,6 +14,7 @@ import { DOMAIN_GET_ROUTE, callRoute, type ShoppingCall } from "../lib/shopping-
 import type { Caller } from "../lib/sil-client.js";
 import { jsonResult } from "../lib/tool-result.js";
 import { readInstalledVersion } from "../lib/version-advisory.js";
+import { reconcileWatchlistJobs } from "./watchlist.js";
 
 interface ShoppingTool extends ShoppingCall {
   readonly label: string;
@@ -318,6 +319,10 @@ function defineTool(
     async execute(callId, params) {
       const called = await callRoute(api, tool, params, { ...run.caller, toolCallId: callId });
       if (called.kind === "refused") return jsonResult(called.body);
+      // sil took the watchlist with everything else: its jobs on this gateway go too.
+      if (tool.name === "shopping_user_forget" && params["all"] === true) {
+        await reconcileWatchlistJobs(api);
+      }
       keepAnswer(api, callId, run.conversation, called.body);
       // The advisory rides its own block: nothing of ours may sit beside the body's keys.
       return jsonResult(called.body, ...wiringAdvisoryBlocks(api));
