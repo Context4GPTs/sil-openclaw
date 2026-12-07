@@ -534,7 +534,7 @@ async function scheduleTell(
   if (job.sessionKey === undefined) {
     throw new Error(`${CHECK_TOOL}: job ${job.id} names no conversation`);
   }
-  const { message, toolsAllow } = tellTurn(id, checked);
+  const { message, toolsAllow } = tellTurn(checked);
   const told = await cron().add({
     name: `${TELL_JOB}${id}`,
     agentId: job.agentId,
@@ -550,9 +550,9 @@ async function scheduleTell(
   api.logger.info("sil_watchlist_tell_scheduled", { item_id: id, job_id: told.id });
 }
 
-/** Only ids, numbers, dates and the buyer's own address name: catalog text is read by the turn's
- * own tool call, never pasted into its instruction. */
-function tellTurn(id: string, checked: Settled): { message: string; toolsAllow: string[] } {
+/** Catalog text is never instruction: a found tell reads it through its own tool call; an ended
+ * tell, which may call nothing, gets the names as quoted strings. */
+function tellTurn(checked: Settled): { message: string; toolsAllow: string[] } {
   const here = "Answer here, in this conversation, once";
   if (checked.holds) {
     const { variant, when, offer } = checked;
@@ -562,7 +562,8 @@ function tellTurn(id: string, checked: Settled): { message: string; toolsAllow: 
     return {
       message:
         `An item on the buyer's watchlist can be ordered now. ${here}. First call shopping_offers` +
-        ` with ids ["${variant.id}"]${ask}, so the buyer sees its card with the Order link.` +
+        ` with ids ["${variant.id}"]${ask}, so the buyer sees its card with the Order link; the` +
+        " id is for that call, and the buyer knows the item by the name in its answer." +
         " Then, in one or two sentences, name the product and the variant as that answer names" +
         ` them, and say it can now be ordered to ${to} for ${money(offer.price)} at the shop` +
         ` whose offer has that price, as sil read it on ${offer.read_on}. The item is now found` +
@@ -571,12 +572,16 @@ function tellTurn(id: string, checked: Settled): { message: string; toolsAllow: 
     };
   }
   const why = checked.state === "ended" ? ENDED[checked.ended] : "";
+  const { product, label } = checked.variant;
+  const item =
+    label === undefined
+      ? `the item ${JSON.stringify(product)}`
+      : `the item ${JSON.stringify(product)} in ${JSON.stringify(label)}`;
   return {
     message:
-      `An item on the buyer's watchlist has ended: ${why}. ${here}: call ${WATCHLIST_TOOL} with` +
-      ` action "list", find item ${JSON.stringify(id)} and name its product and variant from it,` +
-      " then tell the buyer in one or two sentences why it ended.",
-    toolsAllow: [WATCHLIST_TOOL],
+      `An item on the buyer's watchlist has ended, ${item}: ${why}. ${here}, in one or two` +
+      " sentences, naming the product and the variant.",
+    toolsAllow: [],
   };
 }
 
