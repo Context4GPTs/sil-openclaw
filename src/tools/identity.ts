@@ -14,7 +14,6 @@ import {
 } from "../lib/credentials.js";
 import { readHostVersion, wiringAdvisories, wiringAdvisoryBlocks } from "../lib/host-wiring.js";
 import { readInstalledVersion } from "../lib/version-advisory.js";
-import { runOf } from "./catalog.js";
 import { deriveChallenge, newSessionId, newVerifier } from "../lib/pkce.js";
 import {
   POLL_DEADLINE_MS,
@@ -31,6 +30,7 @@ import {
   type IdentityOutcome,
 } from "../lib/sil-client.js";
 import { jsonResult } from "../lib/tool-result.js";
+import { runOf } from "../lib/run.js";
 
 export function registerIdentityTools(api: PluginAPI): void {
   registerRegister(api);
