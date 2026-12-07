@@ -464,7 +464,7 @@ async function list(api: PluginAPI, caller: Caller): Promise<Answer> {
   );
   const items = (read.body["items"] as Item[]).map((item) => {
     const job = jobs.get(item.id);
-    return job === undefined ? item : { ...item, ...everyOf(job) };
+    return job === undefined ? item : { ...item, ...everyOf(job), ...checkedOf(job) };
   });
   return { ...read.body, items };
 }
@@ -674,6 +674,15 @@ async function jobsNamed(name: string): Promise<CronJob[]> {
 async function removeJob(api: PluginAPI, job: CronJob, id: string, by: string): Promise<void> {
   await cron().remove(job.id);
   api.logger.info("sil_watchlist_job_removed", { item_id: id, job_id: job.id, by });
+}
+
+/** The item job's last finished check, for "Can't check since …"; a skipped run checked
+ * nothing and is left out. */
+function checkedOf(job: CronJob): { checked?: { at: string; status: "ok" | "error" } } {
+  const { lastRunAtMs: at, lastRunStatus: status } = job.state ?? {};
+  return at === undefined || (status !== "ok" && status !== "error")
+    ? {}
+    : { checked: { at: new Date(at).toISOString(), status } };
 }
 
 function everyOf(job: CronJob): { every?: Every } {

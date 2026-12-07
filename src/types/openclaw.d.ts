@@ -161,8 +161,13 @@ declare module "openclaw/plugin-sdk/plugin-entry" {
   export interface CronJob extends CronJobCreate {
     id: string;
     enabled: boolean;
-    /** `runningAtMs` while a run is in flight; `lastRunStatus` once one has finished. */
-    state?: { runningAtMs?: number; lastRunStatus?: "ok" | "error" | "skipped" };
+    /** `runningAtMs` while a run is in flight; `lastRunAtMs` and `lastRunStatus` once one has
+     * finished. */
+    state?: {
+      runningAtMs?: number;
+      lastRunAtMs?: number;
+      lastRunStatus?: "ok" | "error" | "skipped";
+    };
   }
 
   /** The host's closed operator-privilege set
