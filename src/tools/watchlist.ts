@@ -47,7 +47,7 @@ const CHECK_PAYLOAD = {
   timeoutSeconds: 60,
 } as const satisfies CronPayload;
 /** Studio's card for a pick with its offer: the found tell's way to the Order link. */
-const SHOW_PICKS_TOOL = "studio_show_picks";
+const CARD_TOOL = "studio_decide";
 /** Day month year, as the buyer reads a date. */
 const READ_ON = new Intl.DateTimeFormat("en-GB", {
   day: "numeric",
@@ -571,14 +571,14 @@ function tellTurn(checked: Settled): { message: string; toolsAllow: string[] } {
     return {
       message:
         `An item on the buyer's watchlist can be ordered now. ${here}. First call shopping_offers` +
-        ` with ids ["${variant.id}"]${ask}, then show it with ${SHOW_PICKS_TOOL}, that id and the` +
-        " offer as returned, so the buyer gets its card and the Order link; if that tool is not" +
-        " there or refuses, give the shop's https link from the offers answer instead. The id is" +
-        " for those calls; in one or two sentences, name the product and the variant as the" +
-        ` offers answer names them, and say it can now be ordered to ${to} for` +
-        ` ${money(offer.price)} at the shop whose offer has that price, as sil read it on` +
-        ` ${day(offer.read_on)}.`,
-      toolsAllow: ["shopping_offers", SHOW_PICKS_TOOL],
+        ` with ids ["${variant.id}"]${ask}, then show it with ${CARD_TOOL} as one offer item` +
+        " (that id as product_id and variant_id, the shop's seller_id from the offers answer), so" +
+        " the buyer gets its card and the Order link; if that tool is not there or refuses, give" +
+        " the shop's https link from the offers answer instead. The id is for those calls; in one" +
+        " or two sentences, name the product and the variant as the offers answer names them and" +
+        ` say it can now be ordered to ${to} for ${money(offer.price)} at <the shop>, as sil read` +
+        ` it on ${day(offer.read_on)}.`,
+      toolsAllow: ["shopping_offers", CARD_TOOL],
     };
   }
   const why = checked.state === "ended" ? ENDED[checked.ended] : "";
