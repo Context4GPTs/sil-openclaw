@@ -21,7 +21,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 256,
-          "description": "Names the variant, from the product read."
+          "description": "The variant’s own `id`, copied whole from a `variants` entry of `shopping_search` or `shopping_product_get`, or an offer’s `variant_id`; never the product’s `id`."
         },
         "ship_to": {
           "type": "string",
