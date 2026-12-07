@@ -1,7 +1,7 @@
 /**
  * What the plugin answers a paired screen (contract §4): `sil.answer` reads back an answer
- * the agent got; `sil.call` runs a read or a forget as the signed-in buyer. Not tools: they
- * never reach the model. The host checks `operator.read` before either handler runs; the
+ * the agent got; `sil.call` runs a read, a forget or a watchlist action as the signed-in buyer.
+ * Not tools: they never reach the model. The host checks `operator.read` before either handler runs; the
  * plugin checks the one thing it cannot — that the sil account signed in owns the answer.
  */
 
@@ -17,6 +17,7 @@ import { callRoute, type RefusalBody } from "../lib/shopping-call.js";
 import type { Caller } from "../lib/sil-client.js";
 import { readInstalledVersion } from "../lib/version-advisory.js";
 import { SHOPPING_TOOLS, type ShoppingToolName } from "../tools/catalog.js";
+import { screenOrigin, watchlistAct, WATCHLIST_TOOL, type Origin } from "../tools/watchlist.js";
 
 export const ANSWER_METHOD = "sil.answer";
 export const CALL_METHOD = "sil.call";
@@ -122,7 +123,7 @@ async function call(
   params: Record<string, unknown>,
   respond: RespondFn,
 ): Promise<void> {
-  const parsed = parseCall(params);
+  const parsed = parseCall(api, params);
   if ("invalid" in parsed) {
     invalid(api, respond, parsed.invalid);
     return;
@@ -130,7 +131,7 @@ async function call(
   const { tool, body, requestId, by } = parsed;
   const principal = signedInPrincipal();
   if (principal === undefined) {
-    logScreen(api, "info", "call_refused", { requestId, tool: tool.name, reason: "no_principal" });
+    logScreen(api, "info", "call_refused", { requestId, tool, reason: "no_principal" });
     respond(true, NOT_FOUND);
     return;
   }
@@ -142,31 +143,47 @@ async function call(
     model: SCREEN_MODEL[by],
     sessionId: parsed.sessionId ?? latestSession(principal) ?? randomUUID(),
   };
-  const answered = await callRoute(api, tool, body, caller);
-  if (answered.kind === "refused") {
-    const { status } = answered.body;
-    logScreen(api, "info", "call_refused", { requestId, tool: tool.name, reason: status });
-    respond(true, SIGNED_OUT.has(status) ? NOT_FOUND : answered.body);
+  // The watchlist runs aria's own action code, so the gateway's job follows every tap.
+  const answer =
+    "origin" in parsed
+      ? await watchlistAct(api, caller, body, parsed.origin)
+      : await routeAnswer(api, parsed.route, body, caller);
+  const status = String(answer["status"]);
+  if (status !== "ok") {
+    logScreen(api, "info", "call_refused", { requestId, tool, reason: status });
+    respond(true, SIGNED_OUT.has(status as RefusalBody["status"]) ? NOT_FOUND : answer);
     return;
   }
-  logScreen(api, "info", "call_answered", { requestId, tool: tool.name, by });
-  respond(true, answered.body);
+  logScreen(api, "info", "call_answered", { requestId, tool, by });
+  respond(true, answer);
+}
+
+async function routeAnswer(
+  api: PluginAPI,
+  route: ScreenTool,
+  body: Record<string, unknown>,
+  caller: Caller,
+): Promise<Record<string, unknown>> {
+  return (await callRoute(api, route, body, caller)).body;
 }
 
 type ScreenTool = (typeof SHOPPING_TOOLS)[number];
 
-interface ParsedCall {
-  tool: ScreenTool;
+interface Called {
+  tool: string;
   body: Record<string, unknown>;
   requestId: string;
   sessionId: string | undefined;
   by: keyof typeof SCREEN_MODEL;
 }
 
-function parseCall(params: Record<string, unknown>): ParsedCall | { invalid: string } {
-  const { tool: name, args, requestId, sessionId, by = "app" } = params;
-  const tool = SHOPPING_TOOLS.find((t) => t.name === name && SCREEN_TOOLS.has(t.name));
-  if (tool === undefined) return { invalid: `sil.call runs only ${[...SCREEN_TOOLS].join(", ")}.` };
+type ParsedCall = (Called & { route: ScreenTool }) | (Called & { origin: Origin | undefined });
+
+function parseCall(
+  api: PluginAPI,
+  params: Record<string, unknown>,
+): ParsedCall | { invalid: string } {
+  const { tool: name, args, requestId, sessionId, sessionKey, by = "app" } = params;
   if (args === null || typeof args !== "object" || Array.isArray(args)) {
     return { invalid: "sil.call takes `args`, the tool's arguments as an object." };
   }
@@ -178,14 +195,30 @@ function parseCall(params: Record<string, unknown>): ParsedCall | { invalid: str
   }
   if (by !== "app" && by !== "buyer") return { invalid: "sil.call takes `by`, when sent, as app or buyer." };
   const body = args as Record<string, unknown>;
+  const called = { body, requestId, sessionId, by: by as keyof typeof SCREEN_MODEL };
+  if (name === WATCHLIST_TOOL) {
+    if (sessionKey === undefined) return { ...called, tool: name, origin: undefined };
+    const origin =
+      typeof sessionKey === "string" ? screenOrigin(api.config, sessionKey) : undefined;
+    return origin === undefined
+      ? {
+          invalid:
+            "sil.call takes `sessionKey`, when sent, as a conversation of this gateway's agents.",
+        }
+      : { ...called, tool: name, origin };
+  }
+  const route = SHOPPING_TOOLS.find((t) => t.name === name && SCREEN_TOOLS.has(t.name));
+  if (route === undefined) {
+    return { invalid: `sil.call runs only ${[...SCREEN_TOOLS, WATCHLIST_TOOL].join(", ")}.` };
+  }
   // A tap erases the rows it names; everything goes only on the buyer's word to the agent.
-  if (tool.name === "shopping_user_forget" && !namesRowsOnly(body)) {
+  if (route.name === "shopping_user_forget" && !namesRowsOnly(body)) {
     return { invalid: "shopping_user_forget from a screen takes `ids` only." };
   }
-  if (tool.name === "shopping_product_get" && !productIds(body)) {
+  if (route.name === "shopping_product_get" && !productIds(body)) {
     return { invalid: `shopping_product_get takes \`ids\`, 1–${PRODUCT_IDS_MAX} strings.` };
   }
-  return { tool, body, requestId, sessionId, by };
+  return { ...called, tool: route.name, route };
 }
 
 function namesRowsOnly(args: Record<string, unknown>): boolean {

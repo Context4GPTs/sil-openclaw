@@ -20,7 +20,7 @@ import type {
 
 import { keepAnswer } from "../lib/answers.js";
 import { artifact } from "../lib/artifacts.js";
-import { readHostVersion } from "../lib/host-wiring.js";
+import { agentIds, readHostVersion } from "../lib/host-wiring.js";
 import { runOf, type Run } from "../lib/run.js";
 import { callRoute, type RefusalBody, type ShoppingCall } from "../lib/shopping-call.js";
 import type { Caller } from "../lib/sil-client.js";
@@ -124,7 +124,24 @@ interface Money {
   currency: string;
 }
 
-interface Origin {
+function isEvery(value: unknown): value is Every {
+  return typeof value === "string" && Object.hasOwn(EVERY, value);
+}
+
+/** The conversation a screen names, as a job's origin: `agent:<id>:…` of an agent this gateway
+ * runs, never a job's own run. `undefined` refuses it. */
+export function screenOrigin(
+  config: Record<string, unknown>,
+  sessionKey: string,
+): Origin | undefined {
+  const [, agentId, rest] = /^agent:([^:]+):(.+)$/.exec(sessionKey) ?? [];
+  if (agentId === undefined || rest === undefined || /(?:^|:)(?:cron|subagent):/.test(rest)) {
+    return undefined;
+  }
+  return agentIds(config).has(agentId) ? { agentId, sessionKey } : undefined;
+}
+
+export interface Origin {
   agentId: string;
   sessionKey: string;
 }
@@ -299,24 +316,29 @@ function watchlistTool(
     parameters,
     async execute(callId, params) {
       const caller = { ...run.caller, toolCallId: callId };
-      const answer = await act(api, ctx, caller, params);
+      const origin =
+        ctx.agentId !== undefined && ctx.sessionKey !== undefined
+          ? { agentId: ctx.agentId, sessionKey: ctx.sessionKey }
+          : undefined;
+      const answer = await watchlistAct(api, caller, params, origin);
       if (answer["status"] === "ok") keepAnswer(api, callId, run.conversation, answer);
       return jsonResult(answer);
     },
   };
 }
 
-async function act(
+/** One watchlist action, for aria's tool and the buyer's screen alike; `origin` is the
+ * conversation a new job tells in. */
+export async function watchlistAct(
   api: PluginAPI,
-  ctx: ToolContext,
   caller: Caller,
   params: Record<string, unknown>,
+  origin: Origin | undefined,
 ): Promise<Answer> {
-  const { action, every, ...rest } = params as { action: string; every?: Every };
-  const origin =
-    ctx.agentId !== undefined && ctx.sessionKey !== undefined
-      ? { agentId: ctx.agentId, sessionKey: ctx.sessionKey }
-      : undefined;
+  const { action, every, ...rest } = params as { action: unknown; every?: unknown };
+  if (every !== undefined && !isEvery(every)) {
+    return refusal("invalid_request", "`every` is one of hour, day or week.");
+  }
   switch (action) {
     case "add":
       return await add(api, caller, { action, ...rest }, every, origin);
