@@ -24,7 +24,7 @@ import { callRoute, type RefusalBody, type ShoppingCall } from "../lib/shopping-
 import type { Caller } from "../lib/sil-client.js";
 import { jsonResult } from "../lib/tool-result.js";
 import { readInstalledVersion } from "../lib/version-advisory.js";
-import { runOf, type Run } from "./catalog.js";
+import { runOf, type Run } from "../lib/run.js";
 
 export const WATCHLIST_TOOL = "shopping_watchlist";
 export const CHECK_TOOL = "shopping_watchlist_check";
@@ -72,7 +72,12 @@ interface Checked {
   ended?: "variant_gone" | "expired";
   variant: { id: string; product: string; label?: string };
   when: { ship_to: string };
-  offer?: Record<string, unknown>;
+  offer?: { seller: string; price: Money; read_on: string; url: string };
+}
+
+interface Money {
+  amount: number;
+  currency: string;
 }
 
 type Answer = Record<string, unknown>;
@@ -354,16 +359,17 @@ async function tell(api: PluginAPI, job: CronJob, id: string, checked: Checked):
 function tellTurn(checked: Checked): { message: string; toolsAllow: string[] } {
   const { variant, when, offer } = checked;
   const name =
-    variant.label === undefined ? variant.product : `${variant.label} · ${variant.product}`;
+    variant.label === undefined ? variant.product : `${variant.product} in ${variant.label}`;
   const here = "Answer here, in this conversation, once";
   if (checked.holds && offer !== undefined) {
     return {
       message:
-        `An item on the buyer's watchlist can be ordered now: ${name}, to ${when.ship_to}. The` +
-        ` offer that held, money in the minor unit: ${JSON.stringify(offer)}. ${here}: say it` +
-        " can be ordered, at which shop, for what price and the day sil read it, and call" +
-        ` shopping_offers with ids ["${variant.id}"] and ship_to "${when.ship_to}" so the` +
-        " buyer gets its card and the Order link. The item is now found and checked no more.",
+        `An item on the buyer's watchlist can be ordered now. ${here}. First call shopping_offers`
+        + ` with ids ["${variant.id}"] and ship_to "${when.ship_to}", so the buyer sees its card`
+        + " with the Order link. Then tell them in one or two sentences, naming all of it:"
+        + ` ${name} can now be ordered to ${when.ship_to}, ${money(offer.price)} at`
+        + ` ${offer.seller}, as sil read it on ${offer.read_on}. The item is now found and checked`
+        + " no more.",
       toolsAllow: ["shopping_offers"],
     };
   }
@@ -377,6 +383,13 @@ function tellTurn(checked: Checked): { message: string; toolsAllow: string[] } {
       + ` ${here}, in one or two sentences.`,
     toolsAllow: [],
   };
+}
+
+/** "EUR 259.90" from sil's minor units, at the currency's own exponent. */
+function money({ amount, currency }: Money): string {
+  const digits = new Intl.NumberFormat("en", { style: "currency", currency }).resolvedOptions()
+    .maximumFractionDigits ?? 2;
+  return `${currency} ${(amount / 10 ** digits).toFixed(digits)}`;
 }
 
 function itemJob(
