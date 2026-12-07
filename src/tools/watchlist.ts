@@ -1,7 +1,8 @@
 /**
- * The buyer's watchlist. sil keeps each item (the variant, when, then); this gateway keeps its
- * cadence as one job per item, which calls `shopping_watchlist_check` and nothing else. The first
- * check that holds has aria tell the buyer once, in the conversation the item came from.
+ * The buyer's watchlist. sil keeps each item (the variant, when, then, and whether the buyer was
+ * told); this gateway keeps its cadence as one job per item, which calls `shopping_watchlist_check`
+ * and nothing else. A check that holds has aria tell the buyer in the item's conversation; the
+ * next run confirms the tell to sil once that turn ran, and only then are the jobs gone.
  */
 
 import { randomUUID } from "node:crypto";
@@ -20,11 +21,11 @@ import type {
 import { keepAnswer } from "../lib/answers.js";
 import { artifact } from "../lib/artifacts.js";
 import { readHostVersion } from "../lib/host-wiring.js";
+import { runOf, type Run } from "../lib/run.js";
 import { callRoute, type RefusalBody, type ShoppingCall } from "../lib/shopping-call.js";
 import type { Caller } from "../lib/sil-client.js";
 import { jsonResult } from "../lib/tool-result.js";
 import { readInstalledVersion } from "../lib/version-advisory.js";
-import { runOf, type Run } from "../lib/run.js";
 
 export const WATCHLIST_TOOL = "shopping_watchlist";
 export const CHECK_TOOL = "shopping_watchlist_check";
@@ -51,8 +52,8 @@ const ITEM_JOB = "sil-watchlist:";
 const TELL_JOB = "sil-watchlist-tell:";
 /** The host runs a script job in session `…cron:<job id>:trigger`; nothing else is named so. */
 const CHECK_SESSION = /(?:^|:)cron:([^:]+):trigger$/;
-/** sil's read lists at most this many, newest first: past it, an absent item may still be held. */
-const READ_MAX = readMax();
+/** aria's actions on the write route; `told` is the check's alone. */
+const ARIA_WRITES = new Set(["add", "change", "remove"]);
 
 const DESCRIPTION =
   "The buyer's watchlist, one variant an item: `add` one only on their yes, with when it can be" +
@@ -60,19 +61,32 @@ const DESCRIPTION =
   " address, `every`, or `state` paused or tracking) or `remove` one. Money is in the minor" +
   " unit: €130 is 13000.";
 
+type State = "tracking" | "paused" | "found" | "ended";
+type Ending = "variant_gone" | "expired" | "address_gone";
+
 interface Item {
   id: string;
-  state: "tracking" | "paused" | "found" | "ended";
+  state: State;
+  /** Present once found or ended: whether the buyer was told. */
+  told?: boolean;
   [field: string]: unknown;
+}
+
+/** sil's item as the jobs must follow it; `gone` is an item sil no longer has. */
+interface Synced {
+  id: string;
+  state: State | "gone";
+  told?: boolean;
 }
 
 interface Checked {
   holds: boolean;
-  state: Item["state"];
-  ended?: "variant_gone" | "expired";
-  variant: { id: string; product: string; label?: string };
+  state: State;
+  told?: boolean;
+  ended?: Ending;
+  variant: { id: string };
   when: { ship_to: string };
-  offer?: { seller: string; price: Money; read_on: string; url: string };
+  offer?: { price: Money; read_on: string };
 }
 
 interface Money {
@@ -80,9 +94,23 @@ interface Money {
   currency: string;
 }
 
+interface Origin {
+  agentId: string;
+  sessionKey: string;
+}
+
 type Answer = Record<string, unknown>;
+type Called = { kind: "ok"; body: Answer } | { kind: "refused"; body: RefusalBody };
+
+/** A live item with no job, and nothing to make one from. */
+class NeedsEvery extends Error {
+  constructor(id: string) {
+    super(`item ${id} has no job and no cadence to make one`);
+  }
+}
 
 let service: ServiceContext | undefined;
+const locks = new Map<string, Promise<unknown>>();
 
 export function registerWatchlist(api: PluginAPI): void {
   const pluginVersion = readInstalledVersion();
@@ -114,9 +142,8 @@ export function registerWatchlist(api: PluginAPI): void {
   );
 }
 
-/** Drops each item job sil no longer tracks; keeps the rest enabled as sil's state says, on
- * this plugin's check script. Never adds one: a job is made only on the buyer's word.
- * Never throws: a miss waits for the next. */
+/** Brings every item job in line with sil. Never adds one: a job is made only on the buyer's
+ * word. Never throws: a miss waits for the next start or forget. */
 export async function reconcileWatchlistJobs(api: PluginAPI): Promise<void> {
   try {
     await reconcile(api);
@@ -128,27 +155,104 @@ export async function reconcileWatchlistJobs(api: PluginAPI): Promise<void> {
 async function reconcile(api: PluginAPI): Promise<void> {
   const read = await callRoute(api, READ, {}, offTurnCaller(api));
   if (read.kind === "refused") {
-    api.logger.warn(`sil_watchlist_reconcile_skipped reason=${read.body.status}`, {});
+    api.logger.warn("sil_watchlist_reconcile_skipped", { status: read.body.status });
     return;
   }
-  const states = new Map((read.body["items"] as Item[]).map((item) => [item.id, item.state]));
-  const complete = states.size < READ_MAX;
-  const seen = new Set<string>();
-  for (const job of await itemJobs()) {
-    const id = itemIdOf(job);
-    const state = states.get(id);
-    if (seen.has(id) || state === "found" || (state === undefined && complete)) {
-      await cron().remove(job.id);
-      api.logger.info(`sil_watchlist_job_removed item=${id} job=${job.id} by=reconcile`, {});
-      continue;
+  const items = new Map((read.body["items"] as Item[]).map((item) => [item.id, item]));
+  const ids = new Set((await jobsNamed(ITEM_JOB)).map((job) => job.name.slice(ITEM_JOB.length)));
+  for (const id of ids) {
+    // The read is capped: an id it left out is asked of sil by itself.
+    const item = items.get(id) ?? (await checkedItem(api, id));
+    if (item !== undefined) await syncJob(api, item);
+  }
+}
+
+/** One item past the read's cap, as sil answers its check; `undefined` when sil did not answer. */
+async function checkedItem(api: PluginAPI, id: string): Promise<Synced | undefined> {
+  const checked = await callRoute(api, CHECK, { id }, offTurnCaller(api));
+  if (checked.kind === "ok") return syncedOf(id, checked.body as unknown as Checked);
+  if (checked.body.status === "not_found") return { id, state: "gone" };
+  api.logger.warn("sil_watchlist_reconcile_unchecked", {
+    item_id: id,
+    status: checked.body.status,
+  });
+  return undefined;
+}
+
+/**
+ * Makes this gateway's jobs agree with sil's item: a live item has exactly one item job, enabled
+ * iff tracking, on the current check script; a found or ended item not yet told keeps its item job
+ * so the next run tells or confirms; anything else has no job at all. Returns the cadence.
+ */
+async function syncJob(
+  api: PluginAPI,
+  item: Synced,
+  every?: Every,
+  origin?: Origin,
+): Promise<Every | undefined> {
+  return await locked(item.id, () => sync(api, item, every, origin));
+}
+
+async function sync(
+  api: PluginAPI,
+  item: Synced,
+  every?: Every,
+  origin?: Origin,
+): Promise<Every | undefined> {
+  const [kept, ...extra] = await jobsNamed(`${ITEM_JOB}${item.id}`);
+  for (const job of extra) await removeJob(api, job, item.id, "duplicate");
+  const live = item.state === "tracking" || item.state === "paused";
+  const owed = (item.state === "found" || item.state === "ended") && item.told === false;
+  if (!live) {
+    if (!owed) {
+      if (kept !== undefined) await removeJob(api, kept, item.id, "settled");
+      for (const tell of await jobsNamed(`${TELL_JOB}${item.id}`)) {
+        await removeJob(api, tell, item.id, "settled");
+      }
+      return undefined;
     }
-    seen.add(id);
-    const enabled = state === "tracking" || state === "paused" ? state === "tracking" : job.enabled;
-    const stale = job.payload.kind !== "script" || job.payload.script !== CHECK_PAYLOAD.script;
-    if (enabled !== job.enabled || stale) {
-      await cron().update(job.id, { enabled, ...(stale ? { payload: CHECK_PAYLOAD } : {}) });
-      api.logger.info(`sil_watchlist_job_updated item=${id} job=${job.id} by=reconcile`, {});
-    }
+    if (kept === undefined) return undefined;
+    if (!kept.enabled) await cron().update(kept.id, { enabled: true });
+    return everyOf(kept).every;
+  }
+  // A live item owes no tell: one left from before a re-track goes.
+  for (const tell of await jobsNamed(`${TELL_JOB}${item.id}`)) {
+    await removeJob(api, tell, item.id, "live");
+  }
+  const enabled = item.state === "tracking";
+  if (kept === undefined) {
+    if (every === undefined || origin === undefined) throw new NeedsEvery(item.id);
+    const job = await cron().add(itemJob(item.id, every, origin, enabled));
+    api.logger.info("sil_watchlist_job_added", { item_id: item.id, job_id: job.id, every });
+    return every;
+  }
+  const stale = kept.payload.kind !== "script" || kept.payload.script !== CHECK_PAYLOAD.script;
+  const patch: Partial<CronJobCreate> = {
+    ...(kept.enabled !== enabled ? { enabled } : {}),
+    ...(every !== undefined ? { schedule: { kind: "every", everyMs: EVERY[every] } } : {}),
+    ...(stale ? { payload: CHECK_PAYLOAD } : {}),
+  };
+  if (Object.keys(patch).length === 0) return everyOf(kept).every;
+  const job = await cron().update(kept.id, patch);
+  api.logger.info("sil_watchlist_job_updated", {
+    item_id: item.id,
+    job_id: job.id,
+    every: everyOf(job).every,
+    state: item.state,
+  });
+  return everyOf(job).every;
+}
+
+/** Calls on one item run one after another, so two never both find no job and both add one. */
+async function locked<T>(id: string, run: () => Promise<T>): Promise<T> {
+  const before = locks.get(id) ?? Promise.resolve();
+  const mine = before.then(run, run);
+  const tail = mine.catch(() => undefined);
+  locks.set(id, tail);
+  try {
+    return await mine;
+  } finally {
+    if (locks.get(id) === tail) locks.delete(id);
   }
 }
 
@@ -179,11 +283,15 @@ async function act(
   params: Record<string, unknown>,
 ): Promise<Answer> {
   const { action, every, ...rest } = params as { action: string; every?: Every };
+  const origin =
+    ctx.agentId !== undefined && ctx.sessionKey !== undefined
+      ? { agentId: ctx.agentId, sessionKey: ctx.sessionKey }
+      : undefined;
   switch (action) {
     case "add":
-      return await add(api, ctx, caller, { action, ...rest }, every);
+      return await add(api, caller, { action, ...rest }, every, origin);
     case "change":
-      return await change(api, ctx, caller, { action, ...rest }, every);
+      return await change(api, caller, { action, ...rest }, every, origin);
     case "remove":
       return await remove(api, caller, { action, ...rest });
     case "list":
@@ -195,70 +303,89 @@ async function act(
 
 async function add(
   api: PluginAPI,
-  ctx: ToolContext,
   caller: Caller,
   body: Answer,
   every: Every | undefined,
+  origin: Origin | undefined,
 ): Promise<Answer> {
-  if (every === undefined)
+  if (every === undefined) {
     return refusal("invalid_request", "`add` takes `every`: hour, day or week.");
-  if (ctx.sessionKey === undefined || ctx.agentId === undefined) {
+  }
+  if (origin === undefined) {
     return refusal("invalid_request", "An item is added from a conversation; nothing was added.");
   }
   const added = await callRoute(api, WRITE, body, caller);
   if (added.kind === "refused") return added.body;
   const item = added.body["item"] as Item;
   try {
-    const job = await cron().add(itemJob(item.id, every, ctx.agentId, ctx.sessionKey, true));
-    api.logger.info(`sil_watchlist_job_added item=${item.id} job=${job.id} every=${every}`, {});
+    return { ...added.body, item: { ...item, every: await syncJob(api, item, every, origin) } };
   } catch (err) {
-    logFailure(api, "add", err);
-    await callRoute(api, WRITE, { action: "remove", id: item.id }, caller);
-    return refusal(
-      "retryable",
-      "This gateway could not schedule the item; nothing was added. Try again.",
-    );
+    logFailure(api, "add", err, item.id);
+    const undone = await callRoute(api, WRITE, { action: "remove", id: item.id }, caller);
+    if (undone.kind === "refused") {
+      api.logger.error("sil_watchlist_add_undo_refused", {
+        item_id: item.id,
+        status: undone.body.status,
+      });
+      return refusal(
+        "retryable",
+        "The gateway could not schedule it and sil kept the item: remove it from your watchlist" +
+          " and try again.",
+      );
+    }
+    return refusal("retryable", "The gateway could not schedule it; nothing was added. Try again.");
   }
-  return { ...added.body, item: { ...item, every } };
 }
 
 async function change(
   api: PluginAPI,
-  ctx: ToolContext,
   caller: Caller,
-  body: Answer & { id?: string },
+  body: Answer & { id?: string; state?: string },
   every: Every | undefined,
+  origin: Origin | undefined,
 ): Promise<Answer> {
   const id = String(body.id);
   const forSil = Object.keys(body).some((key) => key !== "action" && key !== "id");
-  const changed = forSil
-    ? await callRoute(api, WRITE, body, caller)
-    : await readItem(api, caller, id);
-  if (changed.kind === "refused") return changed.body;
-  const item = changed.body["item"] as Item;
-  const job = (await itemJobs()).find((one) => itemIdOf(one) === id);
-  if (item.state !== "tracking" && item.state !== "paused") {
-    if (job !== undefined) await cron().remove(job.id);
-    return changed.body;
-  }
-  const enabled = item.state === "tracking";
-  if (job === undefined) {
-    if (every === undefined || ctx.sessionKey === undefined || ctx.agentId === undefined) {
+  // Refused before sil is written: a live item this gateway cannot schedule must not be armed.
+  if (every === undefined || origin === undefined) {
+    const jobless = (await jobsNamed(`${ITEM_JOB}${id}`)).length === 0;
+    if (jobless && (await staysLive(api, caller, id, body.state))) {
       return refusal(
         "invalid_request",
         `Item \`${id}\` is not checked on this gateway: send \`every\` to check it again.`,
       );
     }
-    await cron().add(itemJob(id, every, ctx.agentId, ctx.sessionKey, enabled));
-    api.logger.info(`sil_watchlist_job_added item=${id} every=${every} by=change`, {});
-    return { ...changed.body, item: { ...item, every } };
   }
-  const patch: Partial<CronJobCreate> = {
-    ...(job.enabled !== enabled ? { enabled } : {}),
-    ...(every !== undefined ? { schedule: { kind: "every", everyMs: EVERY[every] } } : {}),
-  };
-  const kept = Object.keys(patch).length === 0 ? job : await cron().update(job.id, patch);
-  return { ...changed.body, item: { ...item, ...everyOf(kept) } };
+  const changed = forSil
+    ? await callRoute(api, WRITE, body, caller)
+    : await readItem(api, caller, id);
+  if (changed.kind === "refused") return changed.body;
+  const item = changed.body["item"] as Item;
+  try {
+    return { ...changed.body, item: { ...item, every: await syncJob(api, item, every, origin) } };
+  } catch (err) {
+    logFailure(api, "change", err, id);
+    return refusal(
+      "retryable",
+      forSil
+        ? `sil changed item \`${id}\` and this gateway did not: ask again to check it.`
+        : `This gateway could not change how often item \`${id}\` is checked: try again.`,
+    );
+  }
+}
+
+/** Whether the item is tracking or paused once this change is made. */
+async function staysLive(
+  api: PluginAPI,
+  caller: Caller,
+  id: string,
+  state: string | undefined,
+): Promise<boolean> {
+  if (state !== undefined) return state === "tracking" || state === "paused";
+  const read = await readItem(api, caller, id);
+  if (read.kind === "refused") return false;
+  const now = (read.body["item"] as Item).state;
+  return now === "tracking" || now === "paused";
 }
 
 async function remove(
@@ -268,9 +395,11 @@ async function remove(
 ): Promise<Answer> {
   const removed = await callRoute(api, WRITE, body, caller);
   if (removed.kind === "ok" || removed.body.status === "not_found") {
-    for (const job of await itemJobs()) {
-      if (itemIdOf(job) === body.id) await cron().remove(job.id);
-    }
+    const id = String(body.id);
+    // sil has let it go: a job left behind ends on its own next run, which sil answers not_found.
+    await syncJob(api, { id, state: "gone" }).catch((err: unknown) =>
+      logFailure(api, "remove", err, id),
+    );
   }
   return removed.body;
 }
@@ -278,7 +407,9 @@ async function remove(
 async function list(api: PluginAPI, caller: Caller): Promise<Answer> {
   const read = await callRoute(api, READ, {}, caller);
   if (read.kind === "refused") return read.body;
-  const jobs = new Map((await itemJobs()).map((job) => [itemIdOf(job), job]));
+  const jobs = new Map(
+    (await jobsNamed(ITEM_JOB)).map((job) => [job.name.slice(ITEM_JOB.length), job]),
+  );
   const items = (read.body["items"] as Item[]).map((item) => {
     const job = jobs.get(item.id);
     return job === undefined ? item : { ...item, ...everyOf(job) };
@@ -287,11 +418,7 @@ async function list(api: PluginAPI, caller: Caller): Promise<Answer> {
 }
 
 /** A change that sends sil nothing still answers the item as it stands. */
-async function readItem(
-  api: PluginAPI,
-  caller: Caller,
-  id: string,
-): Promise<{ kind: "ok"; body: Answer } | { kind: "refused"; body: RefusalBody }> {
+async function readItem(api: PluginAPI, caller: Caller, id: string): Promise<Called> {
   const read = await callRoute(api, READ, {}, caller);
   if (read.kind === "refused") return read;
   const item = (read.body["items"] as Item[]).find((one) => one.id === id);
@@ -317,31 +444,82 @@ function checkTool(api: PluginAPI, jobId: string, run: Run): ToolDefinition {
       if (job === undefined || !job.name.startsWith(ITEM_JOB)) {
         throw new Error(`${CHECK_TOOL}: job ${jobId} is no sil watchlist item's`);
       }
-      const id = itemIdOf(job);
-      const checked = await callRoute(api, CHECK, { id }, { ...run.caller, toolCallId: callId });
+      const id = job.name.slice(ITEM_JOB.length);
+      const caller = { ...run.caller, toolCallId: callId };
+      const checked = await callRoute(api, CHECK, { id }, caller);
       if (checked.kind === "refused" && checked.body.status !== "not_found") {
         // Fails the run: the scheduler keeps the failure in its history, and nothing is said.
         throw new Error(`${CHECK_TOOL}: item ${id} unchecked: ${checked.body.status}`);
       }
       const answer = checked.kind === "ok" ? (checked.body as unknown as Checked) : undefined;
-      if (answer?.holds === true || answer?.ended !== undefined) await tell(api, job, id, answer);
-      const done = answer === undefined || answer.state === "found" || answer.state === "ended";
-      if (done) await cron().remove(job.id);
-      api.logger.info(
-        `sil_watchlist_checked item=${id} job=${job.id} state=${answer?.state ?? "gone"}` +
-          ` holds=${String(answer?.holds ?? false)}`,
-        {},
-      );
-      return jsonResult({ state: answer?.state ?? "gone" });
+      const item: Synced = answer === undefined ? { id, state: "gone" } : syncedOf(id, answer);
+      await locked(id, async () => {
+        if (answer !== undefined && item.told === false) {
+          item.told = await tellOrConfirm(api, caller, job, id, answer);
+        }
+        await sync(api, item);
+      });
+      api.logger.info("sil_watchlist_checked", {
+        item_id: id,
+        job_id: job.id,
+        state: item.state,
+        holds: answer?.holds ?? false,
+        told: item.told ?? null,
+      });
+      return jsonResult({ state: item.state });
     },
   };
 }
 
-/** One turn of aria's in the item's own conversation: she speaks there once. */
-async function tell(api: PluginAPI, job: CronJob, id: string, checked: Checked): Promise<void> {
-  if (job.sessionKey === undefined)
+function syncedOf(id: string, checked: Checked): Synced {
+  return {
+    id,
+    state: checked.state,
+    ...(checked.told !== undefined ? { told: checked.told } : {}),
+  };
+}
+
+/**
+ * The tell owed for a found or ended item, one step a run: schedule its turn; once that turn's
+ * job reads `ok`, confirm it to sil (true); a failed or skipped turn is scheduled afresh.
+ */
+async function tellOrConfirm(
+  api: PluginAPI,
+  caller: Caller,
+  job: CronJob,
+  id: string,
+  checked: Checked,
+): Promise<boolean> {
+  const [tell, ...extra] = await jobsNamed(`${TELL_JOB}${id}`);
+  for (const one of extra) await removeJob(api, one, id, "duplicate");
+  const ran = tell?.state?.lastRunStatus;
+  if (tell !== undefined && (tell.state?.runningAtMs !== undefined || ran === undefined)) {
+    return false;
+  }
+  if (tell !== undefined && ran === "ok") {
+    const told = await callRoute(api, WRITE, { action: "told", id }, caller);
+    if (told.kind === "refused") {
+      throw new Error(`${CHECK_TOOL}: item ${id} tell unconfirmed: ${told.body.status}`);
+    }
+    api.logger.info("sil_watchlist_told", { item_id: id, job_id: tell.id });
+    return true;
+  }
+  if (tell !== undefined) await removeJob(api, tell, id, `tell_${ran ?? "unknown"}`);
+  await scheduleTell(api, job, id, checked);
+  return false;
+}
+
+/** One turn of aria's in the item's own conversation. */
+async function scheduleTell(
+  api: PluginAPI,
+  job: CronJob,
+  id: string,
+  checked: Checked,
+): Promise<void> {
+  if (job.sessionKey === undefined) {
     throw new Error(`${CHECK_TOOL}: job ${job.id} names no conversation`);
-  const { message, toolsAllow } = tellTurn(checked);
+  }
+  const { message, toolsAllow } = tellTurn(id, checked);
   const told = await cron().add({
     name: `${TELL_JOB}${id}`,
     agentId: job.agentId,
@@ -351,75 +529,81 @@ async function tell(api: PluginAPI, job: CronJob, id: string, checked: Checked):
     payload: { kind: "agentTurn", message, toolsAllow },
     delivery: { mode: "none" },
     failureAlert: false,
-    deleteAfterRun: true,
+    // Kept after its run: its run state is what confirms the tell.
+    deleteAfterRun: false,
   });
-  api.logger.info(`sil_watchlist_tell_scheduled item=${id} job=${told.id}`, {});
+  api.logger.info("sil_watchlist_tell_scheduled", { item_id: id, job_id: told.id });
 }
 
-function tellTurn(checked: Checked): { message: string; toolsAllow: string[] } {
+/** Only ids, numbers, dates and the buyer's own address name: catalog text is read by the turn's
+ * own tool call, never pasted into its instruction. */
+function tellTurn(id: string, checked: Checked): { message: string; toolsAllow: string[] } {
   const { variant, when, offer } = checked;
-  const name =
-    variant.label === undefined ? variant.product : `${variant.product} in ${variant.label}`;
+  const shipTo = JSON.stringify(when.ship_to);
   const here = "Answer here, in this conversation, once";
   if (checked.holds && offer !== undefined) {
     return {
       message:
-        `An item on the buyer's watchlist can be ordered now. ${here}. First call shopping_offers`
-        + ` with ids ["${variant.id}"] and ship_to "${when.ship_to}", so the buyer sees its card`
-        + " with the Order link. Then tell them in one or two sentences, naming all of it:"
-        + ` ${name} can now be ordered to ${when.ship_to}, ${money(offer.price)} at`
-        + ` ${offer.seller}, as sil read it on ${offer.read_on}. The item is now found and checked`
-        + " no more.",
+        `An item on the buyer's watchlist can be ordered now. ${here}. First call shopping_offers` +
+        ` with ids ["${variant.id}"] and ship_to ${shipTo}, so the buyer sees its card with the` +
+        " Order link. Then, in one or two sentences, name the product and the variant as that" +
+        ` answer names them, and say it can now be ordered to ${shipTo} for` +
+        ` ${money(offer.price)} at the shop whose offer has that price, as sil read it on` +
+        ` ${offer.read_on}. The item is now found and checked no more.`,
       toolsAllow: ["shopping_offers"],
     };
   }
-  const why =
-    checked.ended === "variant_gone"
-      ? "sil no longer has this variant, so it cannot be tracked any more; offer to find it again"
-      : "its time on the watchlist ran out, so it is no longer tracked; offer to add it again";
   return {
     message:
-      `An item on the buyer's watchlist has ended: ${name}. ${why}.`
-      + ` ${here}, in one or two sentences.`,
-    toolsAllow: [],
+      `An item on the buyer's watchlist has ended: ${ENDED[checked.ended ?? "expired"]}. ${here}:` +
+      ` call ${WATCHLIST_TOOL} with action "list", find item ${JSON.stringify(id)} and name its` +
+      " product and variant from it, then tell the buyer in one or two sentences why it ended.",
+    toolsAllow: [WATCHLIST_TOOL],
   };
 }
 
+const ENDED: Record<Ending, string> = {
+  variant_gone:
+    "sil no longer has this variant, so it cannot be tracked any more; offer to find it again",
+  expired: "its time on the watchlist ran out; offer to add it again",
+  address_gone:
+    "the address it was to be ordered to is no longer on the buyer's account; offer to add it" +
+    " again for another address",
+};
+
 /** "EUR 259.90" from sil's minor units, at the currency's own exponent. */
 function money({ amount, currency }: Money): string {
-  const digits = new Intl.NumberFormat("en", { style: "currency", currency }).resolvedOptions()
-    .maximumFractionDigits ?? 2;
+  const digits =
+    new Intl.NumberFormat("en", { style: "currency", currency }).resolvedOptions()
+      .maximumFractionDigits ?? 2;
   return `${currency} ${(amount / 10 ** digits).toFixed(digits)}`;
 }
 
-function itemJob(
-  id: string,
-  every: Every,
-  agentId: string,
-  sessionKey: string,
-  enabled: boolean,
-): CronJobCreate {
+function itemJob(id: string, every: Every, origin: Origin, enabled: boolean): CronJobCreate {
   return {
     name: `${ITEM_JOB}${id}`,
-    agentId,
+    agentId: origin.agentId,
     enabled,
     schedule: { kind: "every", everyMs: EVERY[every] },
     sessionTarget: "isolated",
-    sessionKey,
+    sessionKey: origin.sessionKey,
     payload: CHECK_PAYLOAD,
     delivery: { mode: "none" },
     failureAlert: false,
   };
 }
 
-async function itemJobs(): Promise<CronJob[]> {
+/** Jobs whose name is `name`, or starts with it when it ends in `:`. */
+async function jobsNamed(name: string): Promise<CronJob[]> {
+  const prefix = name.endsWith(":");
   return (await cron().list({ includeDisabled: true })).filter((job) =>
-    job.name.startsWith(ITEM_JOB),
+    prefix ? job.name.startsWith(name) : job.name === name,
   );
 }
 
-function itemIdOf(job: CronJob): string {
-  return job.name.slice(ITEM_JOB.length);
+async function removeJob(api: PluginAPI, job: CronJob, id: string, by: string): Promise<void> {
+  await cron().remove(job.id);
+  api.logger.info("sil_watchlist_job_removed", { item_id: id, job_id: job.id, by });
 }
 
 function everyOf(job: CronJob): { every?: Every } {
@@ -432,8 +616,9 @@ function everyOf(job: CronJob): { every?: Every } {
 
 function cron(): CronService {
   const handle = service?.getCron?.();
-  if (handle === undefined)
+  if (handle === undefined) {
     throw new Error("sil watchlist: the gateway gave the sil service no scheduler");
+  }
   return handle;
 }
 
@@ -446,21 +631,21 @@ function refusal(status: RefusalBody["status"], message: string): RefusalBody {
   return { status, message };
 }
 
-function logFailure(api: PluginAPI, step: string, err: unknown): void {
-  const cause = err instanceof Error ? err.message : String(err);
-  api.logger.error(`sil_watchlist_${step}_failed cause=${cause}`, { cause });
+function logFailure(api: PluginAPI, step: string, err: unknown, id?: string): void {
+  api.logger.error("sil_watchlist_failed", {
+    step,
+    ...(id !== undefined ? { item_id: id } : {}),
+    cause: err instanceof Error ? err.message : String(err),
+  });
 }
 
-/** sil's write arms as aria's parameters: `every` joins add and change, and `list` reads. */
+/** sil's write arms aria may send, as her parameters: `every` joins add and change, `list`
+ * reads. */
 function watchlistParameters(): ToolDefinition["parameters"] {
   const write = artifact("watchlist-write-request");
   const arms = write["anyOf"];
   if (!Array.isArray(arms)) throw new Error("shopping-watchlist-write-request: no `anyOf` arms");
-  const every = {
-    type: "string",
-    enum: Object.keys(EVERY),
-    description: "How often to check it.",
-  };
+  const every = { type: "string", enum: Object.keys(EVERY), description: "How often to check it." };
   const withEvery = (arm: Arm, required: boolean): Arm => ({
     ...arm,
     properties: { ...arm.properties, every },
@@ -477,10 +662,12 @@ function watchlistParameters(): ToolDefinition["parameters"] {
     description: write["description"],
     anyOf: [
       list,
-      ...(arms as Arm[]).map((arm) => {
-        const action = arm.properties.action.const;
-        return action === "add" || action === "change" ? withEvery(arm, action === "add") : arm;
-      }),
+      ...(arms as Arm[])
+        .filter((arm) => ARIA_WRITES.has(arm.properties.action.const))
+        .map((arm) => {
+          const action = arm.properties.action.const;
+          return action === "remove" ? arm : withEvery(arm, action === "add");
+        }),
     ],
   };
 }
@@ -489,13 +676,4 @@ interface Arm {
   properties: { action: { const: string } } & Record<string, unknown>;
   required: string[];
   [key: string]: unknown;
-}
-
-function readMax(): number {
-  const items = (
-    artifact("watchlist-read-response")["properties"] as { items?: { maxItems?: unknown } }
-  ).items;
-  if (typeof items?.maxItems !== "number")
-    throw new Error("shopping-watchlist-read-response names no items.maxItems");
-  return items.maxItems;
 }
