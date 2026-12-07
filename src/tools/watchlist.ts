@@ -46,8 +46,6 @@ const CHECK_PAYLOAD = {
   toolBudget: 1,
   timeoutSeconds: 60,
 } as const satisfies CronPayload;
-/** Studio's card for a pick with its offer: the found tell's way to the Order link. */
-const CARD_TOOL = "studio_decide";
 /** Day month year, as the buyer reads a date. */
 const READ_ON = new Intl.DateTimeFormat("en-GB", {
   day: "numeric",
@@ -602,15 +600,11 @@ function tellTurn(checked: Settled): { message: string; toolsAllow: string[] } {
     return {
       message:
         `An item on the buyer's watchlist can be ordered now. ${here}. First call shopping_offers` +
-        ` with ids ["${variant.id}"]${ask}, then show it with ${CARD_TOOL} as one offer item` +
-        ` (product_id "${variant.product_id}", variant_id that variant's id, the shop's seller_id` +
-        " from the offers answer), so the buyer gets its card and the Order link; if that tool is" +
-        " not there or refuses, give the shop's https link from the offers answer instead. The" +
-        " ids are for those calls; in one or two sentences, name the product and the variant as" +
-        " the offers answer names them and say it can now be ordered to" +
-        ` ${to} for ${money(offer.price)} at <the shop>, as sil read it on` +
-        ` ${day(offer.read_on)}.`,
-      toolsAllow: ["shopping_offers", CARD_TOOL],
+        ` with ids ["${variant.id}"]${ask}; the id is for that call. Then, in one or two` +
+        " sentences, name the product and the variant as the offers answer names them, say it" +
+        ` can now be ordered to ${to} for ${money(offer.price)} at <the shop>, as sil read it on` +
+        ` ${day(offer.read_on)}, and give that shop's https link from the offers answer in words.`,
+      toolsAllow: ["shopping_offers"],
     };
   }
   const why = checked.state === "ended" ? ENDED[checked.ended] : "";
