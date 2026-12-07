@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.sil.com/shopping-watchlist-check-request.schema.json",
+  "title": "sil shopping_watchlist_check — request",
+  "type": "object",
+  "required": [
+    "id"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "description": "Names the item, from the add or the read."
+    }
+  },
+  "additionalProperties": false
+}
