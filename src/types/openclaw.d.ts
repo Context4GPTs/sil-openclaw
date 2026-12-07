@@ -121,6 +121,11 @@ declare module "openclaw/plugin-sdk/plugin-entry" {
   /** `getCron()` again after a scheduler replacement: a handle rejects once replaced. */
   export interface ServiceContext {
     getCron?(): CronService | undefined;
+    /** Absent where the process runs no Gateway broadcaster. The host sends `name` to clients
+     * holding `scope` as `plugin.<plugin id>.<name>`; one lowercase segment, bounded JSON. */
+    gatewayEvents?: {
+      emit(name: string, payload: unknown, opts: { scope: OperatorScope }): void;
+    };
   }
 
   /** The service's scheduler handle (2026.11.3 `src/plugins/service-cron.ts`), cut to what sil
