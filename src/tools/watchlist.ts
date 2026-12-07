@@ -79,14 +79,26 @@ interface Synced {
   told?: boolean;
 }
 
-interface Checked {
-  holds: boolean;
-  state: State;
-  told?: boolean;
-  ended?: Ending;
-  variant: { id: string };
-  when: { ship_to: string };
-  offer?: { price: Money; read_on: string };
+/** sil's check answer: `told` only once found or ended; `ship_to` absent when the item's
+ * address is gone or it has none. */
+type Checked = Live | Settled;
+type Live = CheckBase & { holds: false; state: "tracking" | "paused" };
+type Settled =
+  | (CheckBase & { holds: true; state: "found"; told: false; offer: Offer })
+  | (CheckBase & { holds: false; state: "found"; told: true })
+  | (CheckBase & { holds: false; state: "ended"; ended: Ending; told: boolean });
+
+interface CheckBase {
+  status: "ok";
+  variant: { id: string; product: string; label?: string; image?: string };
+  when: { ship_to?: string; at_most?: Money };
+}
+
+interface Offer {
+  seller: string;
+  price: Money;
+  url: string;
+  read_on: string;
 }
 
 interface Money {
@@ -454,7 +466,8 @@ function checkTool(api: PluginAPI, jobId: string, run: Run): ToolDefinition {
       const answer = checked.kind === "ok" ? (checked.body as unknown as Checked) : undefined;
       const item: Synced = answer === undefined ? { id, state: "gone" } : syncedOf(id, answer);
       await locked(id, async () => {
-        if (answer !== undefined && item.told === false) {
+        // Keyed on the state: a live item owes no tell, whatever else the answer carries.
+        if (answer !== undefined && settled(answer) && !answer.told) {
           item.told = await tellOrConfirm(api, caller, job, id, answer);
         }
         await sync(api, item);
@@ -471,12 +484,14 @@ function checkTool(api: PluginAPI, jobId: string, run: Run): ToolDefinition {
   };
 }
 
+function settled(checked: Checked): checked is Settled {
+  return checked.state === "found" || checked.state === "ended";
+}
+
 function syncedOf(id: string, checked: Checked): Synced {
-  return {
-    id,
-    state: checked.state,
-    ...(checked.told !== undefined ? { told: checked.told } : {}),
-  };
+  return settled(checked)
+    ? { id, state: checked.state, told: checked.told }
+    : { id, state: checked.state };
 }
 
 /**
@@ -488,7 +503,7 @@ async function tellOrConfirm(
   caller: Caller,
   job: CronJob,
   id: string,
-  checked: Checked,
+  checked: Settled,
 ): Promise<boolean> {
   const [tell, ...extra] = await jobsNamed(`${TELL_JOB}${id}`);
   for (const one of extra) await removeJob(api, one, id, "duplicate");
@@ -514,7 +529,7 @@ async function scheduleTell(
   api: PluginAPI,
   job: CronJob,
   id: string,
-  checked: Checked,
+  checked: Settled,
 ): Promise<void> {
   if (job.sessionKey === undefined) {
     throw new Error(`${CHECK_TOOL}: job ${job.id} names no conversation`);
@@ -537,27 +552,30 @@ async function scheduleTell(
 
 /** Only ids, numbers, dates and the buyer's own address name: catalog text is read by the turn's
  * own tool call, never pasted into its instruction. */
-function tellTurn(id: string, checked: Checked): { message: string; toolsAllow: string[] } {
-  const { variant, when, offer } = checked;
-  const shipTo = JSON.stringify(when.ship_to);
+function tellTurn(id: string, checked: Settled): { message: string; toolsAllow: string[] } {
   const here = "Answer here, in this conversation, once";
-  if (checked.holds && offer !== undefined) {
+  if (checked.holds) {
+    const { variant, when, offer } = checked;
+    const shipTo = when.ship_to;
+    const ask = shipTo === undefined ? "" : ` and ship_to ${JSON.stringify(shipTo)}`;
+    const to = shipTo === undefined ? "your address" : JSON.stringify(shipTo);
     return {
       message:
         `An item on the buyer's watchlist can be ordered now. ${here}. First call shopping_offers` +
-        ` with ids ["${variant.id}"] and ship_to ${shipTo}, so the buyer sees its card with the` +
-        " Order link. Then, in one or two sentences, name the product and the variant as that" +
-        ` answer names them, and say it can now be ordered to ${shipTo} for` +
-        ` ${money(offer.price)} at the shop whose offer has that price, as sil read it on` +
-        ` ${offer.read_on}. The item is now found and checked no more.`,
+        ` with ids ["${variant.id}"]${ask}, so the buyer sees its card with the Order link.` +
+        " Then, in one or two sentences, name the product and the variant as that answer names" +
+        ` them, and say it can now be ordered to ${to} for ${money(offer.price)} at the shop` +
+        ` whose offer has that price, as sil read it on ${offer.read_on}. The item is now found` +
+        " and checked no more.",
       toolsAllow: ["shopping_offers"],
     };
   }
+  const why = checked.state === "ended" ? ENDED[checked.ended] : "";
   return {
     message:
-      `An item on the buyer's watchlist has ended: ${ENDED[checked.ended ?? "expired"]}. ${here}:` +
-      ` call ${WATCHLIST_TOOL} with action "list", find item ${JSON.stringify(id)} and name its` +
-      " product and variant from it, then tell the buyer in one or two sentences why it ended.",
+      `An item on the buyer's watchlist has ended: ${why}. ${here}: call ${WATCHLIST_TOOL} with` +
+      ` action "list", find item ${JSON.stringify(id)} and name its product and variant from it,` +
+      " then tell the buyer in one or two sentences why it ended.",
     toolsAllow: [WATCHLIST_TOOL],
   };
 }
