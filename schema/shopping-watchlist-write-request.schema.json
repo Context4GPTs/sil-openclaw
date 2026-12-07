@@ -8,7 +8,6 @@
       "required": [
         "action",
         "variant",
-        "ship_to",
         "then"
       ],
       "properties": {
@@ -27,7 +26,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 128,
-          "description": "Names the buyer’s address from `sil_whoami`, by label or town, as `shopping_offers` takes it."
+          "description": "Names one of the buyer’s addresses from `sil_whoami`, by label or town; the default when absent."
         },
         "at_most": {
           "type": "object",
@@ -148,6 +147,27 @@
           "type": "string",
           "const": "remove",
           "description": "Takes an item off the watchlist."
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "description": "Names the item, from the add or the read."
+        }
+      },
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "required": [
+        "action",
+        "id"
+      ],
+      "properties": {
+        "action": {
+          "type": "string",
+          "const": "told",
+          "description": "Confirms the buyer was told the item was found or ended; the gateway sends it."
         },
         "id": {
           "type": "string",

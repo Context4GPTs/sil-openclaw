@@ -18,7 +18,7 @@
     },
     "holds": {
       "type": "boolean",
-      "description": "Says whether it can be ordered now; true once, on the check that found it."
+      "description": "Says it can be ordered on `offer`: true while found and the buyer not yet told."
     },
     "state": {
       "anyOf": [
@@ -50,9 +50,17 @@
         {
           "type": "string",
           "const": "expired"
+        },
+        {
+          "type": "string",
+          "const": "address_gone"
         }
       ],
-      "description": "Says this check ended it, and why: tell the buyer once."
+      "description": "Says why it ended."
+    },
+    "told": {
+      "type": "boolean",
+      "description": "Says, once found or ended, whether the buyer was told: false, tell them."
     },
     "variant": {
       "type": "object",
@@ -85,13 +93,10 @@
     },
     "when": {
       "type": "object",
-      "required": [
-        "ship_to"
-      ],
       "properties": {
         "ship_to": {
           "type": "string",
-          "description": "Names the address it must ship to."
+          "description": "Names the address it must ship to; absent once it is gone."
         },
         "at_most": {
           "type": "object",

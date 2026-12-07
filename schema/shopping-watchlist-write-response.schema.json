@@ -61,13 +61,10 @@
         },
         "when": {
           "type": "object",
-          "required": [
-            "ship_to"
-          ],
           "properties": {
             "ship_to": {
               "type": "string",
-              "description": "Names the address it must ship to."
+              "description": "Names the address it must ship to; absent once it is gone."
             },
             "at_most": {
               "type": "object",
@@ -136,9 +133,17 @@
             {
               "type": "string",
               "const": "expired"
+            },
+            {
+              "type": "string",
+              "const": "address_gone"
             }
           ],
-          "description": "Says why it ended: sil no longer holds the variant, or it expired."
+          "description": "Says why it ended: sil no longer holds the variant, it expired, or its address is gone."
+        },
+        "told": {
+          "type": "boolean",
+          "description": "Says whether the buyer was told it was found or ended."
         },
         "found": {
           "type": "object",
