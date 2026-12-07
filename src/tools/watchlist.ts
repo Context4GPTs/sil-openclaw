@@ -46,6 +46,15 @@ const CHECK_PAYLOAD = {
   toolBudget: 1,
   timeoutSeconds: 60,
 } as const satisfies CronPayload;
+/** Studio's card for a pick with its offer: the found tell's way to the Order link. */
+const SHOW_PICKS_TOOL = "studio_show_picks";
+/** Day month year, as the buyer reads a date. */
+const READ_ON = new Intl.DateTimeFormat("en-GB", {
+  day: "numeric",
+  month: "long",
+  year: "numeric",
+  timeZone: "UTC",
+});
 /** The tell starts once the check's own run has settled. */
 const TELL_DELAY_MS = 2_000;
 const ITEM_JOB = "sil-watchlist:";
@@ -562,13 +571,14 @@ function tellTurn(checked: Settled): { message: string; toolsAllow: string[] } {
     return {
       message:
         `An item on the buyer's watchlist can be ordered now. ${here}. First call shopping_offers` +
-        ` with ids ["${variant.id}"]${ask}, so the buyer sees its card with the Order link; the` +
-        " id is for that call, and the buyer knows the item by the name in its answer." +
-        " Then, in one or two sentences, name the product and the variant as that answer names" +
-        ` them, and say it can now be ordered to ${to} for ${money(offer.price)} at the shop` +
-        ` whose offer has that price, as sil read it on ${offer.read_on}. The item is now found` +
-        " and checked no more.",
-      toolsAllow: ["shopping_offers"],
+        ` with ids ["${variant.id}"]${ask}, then show it with ${SHOW_PICKS_TOOL}, that id and the` +
+        " offer as returned, so the buyer gets its card and the Order link; if that tool is not" +
+        " there or refuses, give the shop's https link from the offers answer instead. The id is" +
+        " for those calls; in one or two sentences, name the product and the variant as the" +
+        ` offers answer names them, and say it can now be ordered to ${to} for` +
+        ` ${money(offer.price)} at the shop whose offer has that price, as sil read it on` +
+        ` ${day(offer.read_on)}.`,
+      toolsAllow: ["shopping_offers", SHOW_PICKS_TOOL],
     };
   }
   const why = checked.state === "ended" ? ENDED[checked.ended] : "";
@@ -580,9 +590,14 @@ function tellTurn(checked: Settled): { message: string; toolsAllow: string[] } {
   return {
     message:
       `An item on the buyer's watchlist has ended, ${item}: ${why}. ${here}, in one or two` +
-      " sentences, naming the product and the variant.",
+      " sentences, naming the product and the variant; call it the item on their watchlist.",
     toolsAllow: [],
   };
+}
+
+/** "19 November 2026" from sil's `read_on` date. */
+function day(date: string): string {
+  return READ_ON.format(new Date(`${date}T00:00:00Z`));
 }
 
 const ENDED: Record<Ending, string> = {
