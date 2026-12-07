@@ -1,8 +1,9 @@
 /**
  * What the plugin answers a paired screen (contract §4): `sil.answer` reads back an answer
- * the agent got; `sil.call` runs a read, a forget or a watchlist action as the signed-in buyer.
- * Not tools: they never reach the model. The host checks `operator.read` before either handler runs; the
- * plugin checks the one thing it cannot — that the sil account signed in owns the answer.
+ * the agent got; `sil.call` runs a read, a forget or a watchlist action as the signed-in
+ * buyer. Not tools: they never reach the model. The host checks `operator.read` before either
+ * handler runs; the plugin checks the one thing it cannot — that the sil account signed in
+ * owns the answer.
  */
 
 import { randomUUID } from "node:crypto";
@@ -13,14 +14,16 @@ import { latestSession, readAnswer, signedInPrincipal } from "../lib/answers.js"
 import { requestSchema } from "../lib/artifacts.js";
 import { readHostVersion } from "../lib/host-wiring.js";
 import { logScreen } from "../lib/screen-log.js";
-import { callRoute, type RefusalBody } from "../lib/shopping-call.js";
+import { callRoute } from "../lib/shopping-call.js";
 import type { Caller } from "../lib/sil-client.js";
 import { readInstalledVersion } from "../lib/version-advisory.js";
 import { SHOPPING_TOOLS, type ShoppingToolName } from "../tools/catalog.js";
+import { readWhoami } from "../tools/identity.js";
 import { screenOrigin, watchlistAct, WATCHLIST_TOOL, type Origin } from "../tools/watchlist.js";
 
 export const ANSWER_METHOD = "sil.answer";
 export const CALL_METHOD = "sil.call";
+const WHOAMI_TOOL = "sil_whoami";
 
 /** Unknown ≡ expired ≡ another account's ≡ signed out: one body, and never a method error,
  * which a screen reads as a transport fault and retries forever. */
@@ -57,10 +60,11 @@ const REQUEST_ID = /^[\x21-\x7E]{1,256}$/;
 const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Refusals whose recovery is signing in again: on a screen that is signed out. */
-const SIGNED_OUT: ReadonlySet<RefusalBody["status"]> = new Set([
+const SIGNED_OUT: ReadonlySet<string> = new Set([
   "not_registered",
   "must_reregister",
   "forbidden",
+  "persistence_failed",
 ]);
 
 type Run = Omit<Caller, "toolCallId" | "model" | "sessionId">;
@@ -147,11 +151,13 @@ async function call(
   const answer =
     "origin" in parsed
       ? await watchlistAct(api, caller, body, parsed.origin)
-      : await routeAnswer(api, parsed.route, body, caller);
+      : "route" in parsed
+        ? await routeAnswer(api, parsed.route, body, caller)
+        : await readWhoami(api, caller);
   const status = String(answer["status"]);
   if (status !== "ok") {
     logScreen(api, "info", "call_refused", { requestId, tool, reason: status });
-    respond(true, SIGNED_OUT.has(status as RefusalBody["status"]) ? NOT_FOUND : answer);
+    respond(true, SIGNED_OUT.has(status) ? NOT_FOUND : answer);
     return;
   }
   logScreen(api, "info", "call_answered", { requestId, tool, by });
@@ -177,7 +183,10 @@ interface Called {
   by: keyof typeof SCREEN_MODEL;
 }
 
-type ParsedCall = (Called & { route: ScreenTool }) | (Called & { origin: Origin | undefined });
+type ParsedCall =
+  | (Called & { route: ScreenTool })
+  | (Called & { origin: Origin | undefined })
+  | (Called & { whoami: true });
 
 function parseCall(
   api: PluginAPI,
@@ -196,6 +205,12 @@ function parseCall(
   if (by !== "app" && by !== "buyer") return { invalid: "sil.call takes `by`, when sent, as app or buyer." };
   const body = args as Record<string, unknown>;
   const called = { body, requestId, sessionId, by: by as keyof typeof SCREEN_MODEL };
+  // The buyer's addresses, for a screen's address choice; read-only, as the agent reads it.
+  if (name === WHOAMI_TOOL) {
+    return Object.keys(body).length === 0
+      ? { ...called, tool: name, whoami: true }
+      : { invalid: `${WHOAMI_TOOL} takes no arguments.` };
+  }
   if (name === WATCHLIST_TOOL) {
     if (sessionKey === undefined) return { ...called, tool: name, origin: undefined };
     const origin =
@@ -209,7 +224,9 @@ function parseCall(
   }
   const route = SHOPPING_TOOLS.find((t) => t.name === name && SCREEN_TOOLS.has(t.name));
   if (route === undefined) {
-    return { invalid: `sil.call runs only ${[...SCREEN_TOOLS, WATCHLIST_TOOL].join(", ")}.` };
+    return {
+      invalid: `sil.call runs only ${[...SCREEN_TOOLS, WATCHLIST_TOOL, WHOAMI_TOOL].join(", ")}.`,
+    };
   }
   // A tap erases the rows it names; everything goes only on the buyer's word to the agent.
   if (route.name === "shopping_user_forget" && !namesRowsOnly(body)) {
