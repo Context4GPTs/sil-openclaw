@@ -34,6 +34,7 @@
           "type": "object",
           "required": [
             "id",
+            "product_id",
             "product"
           ],
           "properties": {
@@ -42,6 +43,12 @@
               "minLength": 1,
               "maxLength": 256,
               "description": "Names the variant."
+            },
+            "product_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256,
+              "description": "Names its product."
             },
             "product": {
               "type": "string",

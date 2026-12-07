@@ -1,7 +1,7 @@
 # Where these thirty-two files come from
 
 Copied verbatim from `sil-services` `packages/schemas/schema/`, commit
-`87851887` (`iter/studio-tells-you-when/1`). One request and one response artifact per
+`ca7cbe9b` (`iter/studio-tells-you-when/1`). One request and one response artifact per
 sil-api route a tool calls (`shopping_watchlist` calls three), plus `sil-whoami-*`; each is
 `JSON.stringify` of the TypeBox object the API serialises against.
 
