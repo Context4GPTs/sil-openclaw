@@ -20,7 +20,7 @@ import type {
 
 import { keepAnswer } from "../lib/answers.js";
 import { artifact } from "../lib/artifacts.js";
-import { agentIds, readHostVersion } from "../lib/host-wiring.js";
+import { readHostVersion } from "../lib/host-wiring.js";
 import { runOf, type Run } from "../lib/run.js";
 import { callRoute, type RefusalBody, type ShoppingCall } from "../lib/shopping-call.js";
 import type { Caller, OkBody } from "../lib/sil-client.js";
@@ -59,6 +59,10 @@ const ITEM_JOB = "sil-watchlist:";
 /** The host sends it to screens as `plugin.sil.watchlist`. */
 const WATCHLIST_EVENT = "watchlist";
 const TELL_JOB = "sil-watchlist-tell:";
+/** A screen conversation's key, as the host's `sessions.create` makes it; an incognito one
+ * (`dashboard:incognito-<uuid>`) is left out, as it may not outlive the tell it would get. */
+const DASHBOARD_KEY =
+  /^agent:([^:]+):dashboard:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /** The host runs a script job in session `…cron:<job id>:trigger`; nothing else is named so. */
 const CHECK_SESSION = /(?:^|:)cron:([^:]+):trigger$/;
 /** aria's actions on the write route; `told` is the check's alone. */
@@ -128,26 +132,34 @@ function isEvery(value: unknown): value is Every {
   return typeof value === "string" && Object.hasOwn(EVERY, value);
 }
 
-/** The conversation a screen names, as a job's origin: `agent:<id>:…` of an agent this gateway
- * runs, held in that agent's session store, never a job's own run. `undefined` refuses it. */
+/**
+ * The conversation a screen names, as a job's origin, or why it is refused. Only a screen
+ * conversation is one: the key `sessions.create` makes, `agent:<agent id>:dashboard:<uuid>`
+ * (OpenClaw 2026.11.3 `buildDashboardSessionKey`), held in that agent's store.
+ */
 export async function screenOrigin(
   api: PluginAPI,
   sessionKey: string,
-): Promise<Origin | undefined> {
-  const [, agentId, rest] = /^agent:([^:]+):(.+)$/.exec(sessionKey) ?? [];
-  if (agentId === undefined || rest === undefined || /(?:^|:)(?:cron|subagent):/.test(rest)) {
-    return undefined;
+): Promise<{ kind: "origin"; origin: Origin } | { kind: "refused"; message: string }> {
+  const agentId = DASHBOARD_KEY.exec(sessionKey)?.[1];
+  if (agentId === undefined) {
+    return {
+      kind: "refused",
+      message: "`sessionKey` names no screen conversation: send the one Studio shows.",
+    };
   }
-  if (!agentIds(api.config).has(agentId)) return undefined;
   const store = api.runtime?.agent?.session;
   // A host that cannot show its sessions cannot vouch for one: refused, never assumed.
   if (store === undefined) {
     api.logger.warn("sil_watchlist_session_unreadable", {});
-    return undefined;
+    return {
+      kind: "refused",
+      message: "This gateway cannot show its conversations, so none can be named.",
+    };
   }
   return (await store.getSessionEntryAsync({ agentId, sessionKey })) === undefined
-    ? undefined
-    : { agentId, sessionKey };
+    ? { kind: "refused", message: "`sessionKey` names a conversation this gateway does not hold." }
+    : { kind: "origin", origin: { agentId, sessionKey } };
 }
 
 export interface Origin {

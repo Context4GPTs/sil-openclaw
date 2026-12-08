@@ -168,11 +168,6 @@ function findMisattachedAgents(
   return labels;
 }
 
-/** The ids of the agents this gateway runs: `main`, the host's default, and every roster id. */
-export function agentIds(config: Record<string, unknown>): Set<string> {
-  return new Set(["main", ...rosterAgents(config).map((agent) => agent.label)]);
-}
-
 /**
  * Every roster agent as `{ label, skills }`, from BOTH host shapes: the `agents.entries`
  * map keyed by id (2026.8.1+) and the `agents.list` array (<=2026.7.1). `label` is what

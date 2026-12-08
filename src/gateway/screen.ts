@@ -199,9 +199,9 @@ async function watchlistGate(
     );
   }
   if (parsed.sessionKey === undefined) return { kind: "go" };
-  let origin: Origin | undefined;
+  let named: Awaited<ReturnType<typeof screenOrigin>>;
   try {
-    origin = await screenOrigin(api, parsed.sessionKey);
+    named = await screenOrigin(api, parsed.sessionKey);
   } catch (err) {
     logScreen(api, "error", "session_lookup_failed", {
       cause: err instanceof Error ? err.message : String(err),
@@ -214,9 +214,9 @@ async function watchlistGate(
       },
     };
   }
-  return origin === undefined
-    ? refusedWith("sil.call takes `sessionKey`, when sent, as a conversation this gateway holds.")
-    : { kind: "go", origin };
+  return named.kind === "refused"
+    ? refusedWith(named.message)
+    : { kind: "go", origin: named.origin };
 }
 
 function refusedWith(message: string): { kind: "refused"; answer: RefusalBody } {
