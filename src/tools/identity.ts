@@ -30,6 +30,7 @@ import {
   type ClaimOutcome,
   type IdentityOutcome,
 } from "../lib/sil-client.js";
+import type { StatusBody } from "../lib/shopping-call.js";
 import { jsonResult } from "../lib/tool-result.js";
 import { runOf } from "../lib/run.js";
 
@@ -162,7 +163,7 @@ function registerWhoami(api: PluginAPI): void {
 export async function readWhoami(
   api: PluginAPI,
   caller: Caller,
-): Promise<{ status: string } & Record<string, unknown>> {
+): Promise<StatusBody> {
   // 1 — no tokens on disk is the SAME state for a never-registered buyer and
   // for one whose token write failed in this process, so the in-process marker
   // is the only thing that tells the two apart.
@@ -172,10 +173,11 @@ export async function readWhoami(
     return failure !== null ? persistenceFailed(failure) : notRegistered();
   }
 
-  // A staging/self-host web origin is legitimate, so it is warned
-  // about, never rejected — a wrong one is then diagnosable before anything 404s.
+  // A staging/self-host web origin is legitimate, so it is warned about once a process,
+  // never rejected — a wrong one is then diagnosable before anything 404s.
   const webOriginSource = getWebUrlSource();
-  if (webOriginSource !== "default") {
+  if (webOriginSource !== "default" && !webOriginWarned) {
+    webOriginWarned = true;
     api.logger.warn("sil_whoami_web_origin_override", {
       web_origin: getWebUrl(),
       web_origin_source: webOriginSource,
@@ -214,11 +216,14 @@ export async function readWhoami(
   }
 }
 
+/** The web origin is fixed for the process: its override is warned about once. */
+let webOriginWarned = false;
+
 /** Map a non-401 identity outcome to its answer. */
 function identityBody(
   api: PluginAPI,
   outcome: IdentityOutcome,
-): { status: string } & Record<string, unknown> {
+): StatusBody {
   switch (outcome.kind) {
     case "ok":
       return { status: "ok", ...outcome.identity };
@@ -244,7 +249,7 @@ function identityBody(
 
 /** Not registered: a distinct, actionable outcome naming the recovery tool. No
  * identity fields (name/address) so the agent can't mistake it for a read. */
-function notRegistered(): { status: string } & Record<string, unknown> {
+function notRegistered(): StatusBody {
   return {
     status: "not_registered",
     message:
@@ -259,7 +264,7 @@ function notRegistered(): { status: string } & Record<string, unknown> {
  * because the recovery differs: a bare "run sil_register" fails to persist again
  * and loops, so `error` names the path and cause to fix first.
  */
-function persistenceFailed(error: string): { status: string } & Record<string, unknown> {
+function persistenceFailed(error: string): StatusBody {
   return {
     status: "persistence_failed",
     message:
@@ -273,7 +278,7 @@ function persistenceFailed(error: string): { status: string } & Record<string, u
 }
 
 /** Terminal: the session is fully expired (refresh rejected). Re-register. */
-function mustReregister(): { status: string } & Record<string, unknown> {
+function mustReregister(): StatusBody {
   return {
     status: "must_reregister",
     message:
@@ -285,7 +290,7 @@ function mustReregister(): { status: string } & Record<string, unknown> {
 
 /** Terminal-but-distinct: the token is valid but the user isn't provisioned (or
  * a principal mismatch). Refreshing would not help — guide the right recovery. */
-function forbidden(reason: string): { status: string } & Record<string, unknown> {
+function forbidden(reason: string): StatusBody {
   const message =
     reason === "user_not_provisioned"
       ? "Your sil account is not fully set up. Complete onboarding (run"
@@ -296,7 +301,7 @@ function forbidden(reason: string): { status: string } & Record<string, unknown>
 }
 
 /** Transient: a network/5xx blip — try again, NOT a re-register (false terminal). */
-function transient(): { status: string } & Record<string, unknown> {
+function transient(): StatusBody {
   return {
     status: "retryable",
     message: "sil is temporarily unavailable. Please try sil_whoami again.",

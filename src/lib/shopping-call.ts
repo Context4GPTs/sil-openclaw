@@ -49,6 +49,9 @@ export type RefusalStatus =
   | "forbidden"
   | "retryable";
 
+/** Any answer a call hands back: sil's body or a refusal, read by its `status`. */
+export type StatusBody = { status: string } & Record<string, unknown>;
+
 export interface RefusalBody extends Record<string, unknown> {
   status: RefusalStatus;
   message: string;

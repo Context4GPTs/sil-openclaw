@@ -7,6 +7,8 @@
 
 import { randomUUID } from "node:crypto";
 
+import { Compile, type Validator } from "typebox/compile";
+
 import type {
   CronJob,
   CronJobCreate,
@@ -23,7 +25,7 @@ import { artifact } from "../lib/artifacts.js";
 import { readHostVersion } from "../lib/host-wiring.js";
 import { runOf, type Run } from "../lib/run.js";
 import { callRoute, type RefusalBody, type ShoppingCall } from "../lib/shopping-call.js";
-import type { Caller, OkBody } from "../lib/sil-client.js";
+import type { Caller } from "../lib/sil-client.js";
 import { jsonResult } from "../lib/tool-result.js";
 import { readInstalledVersion } from "../lib/version-advisory.js";
 
@@ -167,9 +169,31 @@ export interface Origin {
   sessionKey: string;
 }
 
-/** What a watchlist action answers: sil's body, or a refusal. */
-export type Answer = OkBody | RefusalBody;
-type Called = { kind: "ok"; body: OkBody } | { kind: "refused"; body: RefusalBody };
+/** sil's write answer: the item added or changed, or the id taken off. */
+type Written = {
+  status: "ok";
+  item?: Item;
+  removed?: string;
+};
+
+type Listed = {
+  status: "ok";
+  items: Item[];
+  tracking: number;
+  limit: number;
+};
+
+/** What a watchlist action answers: sil's body, as the schema reads it, or a refusal. */
+export type Answer = Written | Listed | RefusalBody;
+type Sil<T> = { kind: "ok"; body: T } | { kind: "refused"; body: RefusalBody };
+
+/** sil's answers, checked against the schema files the plugin ships, once each, at the
+ * boundary: past it, the answer is the type its schema says. */
+const ANSWERS = {
+  write: Compile(artifact("watchlist-write-response")),
+  read: Compile(artifact("watchlist-read-response")),
+  check: Compile(artifact("watchlist-check-response")),
+};
 
 /** A live item with no job, and nothing to make one from. */
 class NeedsEvery extends Error {
@@ -222,12 +246,12 @@ export async function reconcileWatchlistJobs(api: PluginAPI): Promise<void> {
 }
 
 async function reconcile(api: PluginAPI): Promise<void> {
-  const read = await callRoute(api, READ, {}, offTurnCaller(api));
+  const read = await silRead(api, offTurnCaller(api));
   if (read.kind === "refused") {
     api.logger.warn("sil_watchlist_reconcile_skipped", { status: read.body.status });
     return;
   }
-  const items = new Map((read.body["items"] as Item[]).map((item) => [item.id, item]));
+  const items = new Map(read.body.items.map((item) => [item.id, item]));
   const ids = new Set((await jobsNamed(ITEM_JOB)).map((job) => job.name.slice(ITEM_JOB.length)));
   for (const id of ids) {
     // The read is capped: an id it left out is asked of sil by itself.
@@ -240,8 +264,8 @@ async function reconcile(api: PluginAPI): Promise<void> {
 
 /** One item past the read's cap, as sil answers its check; `undefined` when sil did not answer. */
 async function checkedItem(api: PluginAPI, id: string): Promise<Synced | undefined> {
-  const checked = await callRoute(api, CHECK, { id }, offTurnCaller(api));
-  if (checked.kind === "ok") return syncedOf(id, checked.body as unknown as Checked);
+  const checked = await silCheck(api, id, offTurnCaller(api));
+  if (checked.kind === "ok") return syncedOf(id, checked.body);
   if (checked.body.status === "not_found") return { id, state: "gone" };
   api.logger.warn("sil_watchlist_reconcile_unchecked", {
     item_id: id,
@@ -365,10 +389,8 @@ export async function watchlistAct(
     return refusal("invalid_request", "`every` is one of hour, day or week.");
   }
   try {
-    const answer = await acted(api, caller, { action, ...rest }, every, origin);
-    const item = answer["item"] as Item | undefined;
-    const id = item?.id ?? answer["removed"];
-    if (action !== "list" && answer.status === "ok" && typeof id === "string") announce(api, id);
+    const { answer, changed } = await acted(api, caller, { action, ...rest }, every, origin);
+    if (changed !== undefined) announce(api, changed);
     return answer;
   } catch (err) {
     // sil's calls answer refusals, never throw: what throws here is the gateway's scheduler.
@@ -383,7 +405,7 @@ async function acted(
   body: Record<string, unknown> & { action: unknown },
   every: Every | undefined,
   origin: Origin | undefined,
-): Promise<Answer> {
+): Promise<Acted> {
   switch (body.action) {
     case "add":
       return await add(api, caller, body, every, origin);
@@ -392,10 +414,18 @@ async function acted(
     case "remove":
       return await remove(api, caller, body);
     case "list":
-      return await list(api, caller);
+      return { answer: await list(api, caller) };
     default:
-      return refusal("invalid_request", "`action` is one of add, list, change, remove.");
+      return {
+        answer: refusal("invalid_request", "`action` is one of add, list, change, remove."),
+      };
   }
+}
+
+/** An action's answer, and the item it changed, to announce. */
+interface Acted {
+  answer: Answer;
+  changed?: string;
 }
 
 async function add(
@@ -404,33 +434,46 @@ async function add(
   body: Record<string, unknown>,
   every: Every | undefined,
   origin: Origin | undefined,
-): Promise<Answer> {
+): Promise<Acted> {
   if (every === undefined) {
-    return refusal("invalid_request", "`add` takes `every`: hour, day or week.");
+    return { answer: refusal("invalid_request", "`add` takes `every`: hour, day or week.") };
   }
   if (origin === undefined) {
-    return refusal("invalid_request", "An item is added from a conversation; nothing was added.");
+    return {
+      answer: refusal(
+        "invalid_request",
+        "An item is added from a conversation; nothing was added.",
+      ),
+    };
   }
-  const added = await callRoute(api, WRITE, body, caller);
-  if (added.kind === "refused") return added.body;
-  const item = added.body["item"] as Item;
+  const added = await silItem(api, body, caller);
+  if (added.kind === "refused") return { answer: added.body };
+  const { item } = added;
   try {
-    return { ...added.body, item: { ...item, every: await syncJob(api, item, every, origin) } };
+    const kept = { ...item, every: await syncJob(api, item, every, origin) };
+    return { answer: { status: "ok", item: kept }, changed: item.id };
   } catch (err) {
     logFailure(api, "add", err, item.id);
-    const undone = await callRoute(api, WRITE, { action: "remove", id: item.id }, caller);
+    const undone = await silWrite(api, { action: "remove", id: item.id }, caller);
     if (undone.kind === "refused") {
       api.logger.error("sil_watchlist_add_undo_refused", {
         item_id: item.id,
         status: undone.body.status,
       });
-      return refusal(
-        "retryable",
-        "The gateway could not schedule it and sil kept the item: remove it from your watchlist" +
-          " and try again.",
-      );
+      return {
+        answer: refusal(
+          "retryable",
+          "The gateway could not schedule it and sil kept the item: remove it from your" +
+            " watchlist and try again.",
+        ),
+      };
     }
-    return refusal("retryable", "The gateway could not schedule it; nothing was added. Try again.");
+    return {
+      answer: refusal(
+        "retryable",
+        "The gateway could not schedule it; nothing was added. Try again.",
+      ),
+    };
   }
 }
 
@@ -440,34 +483,38 @@ async function change(
   body: Record<string, unknown> & { id?: string; state?: string },
   every: Every | undefined,
   origin: Origin | undefined,
-): Promise<Answer> {
+): Promise<Acted> {
   const id = String(body.id);
   const forSil = Object.keys(body).some((key) => key !== "action" && key !== "id");
   // Refused before sil is written: a live item this gateway cannot schedule must not be armed.
   if (every === undefined || origin === undefined) {
     const jobless = (await jobsNamed(`${ITEM_JOB}${id}`)).length === 0;
     if (jobless && (await staysLive(api, caller, id, body.state))) {
-      return refusal(
-        "invalid_request",
-        `Item \`${id}\` is not checked on this gateway: send \`every\` to check it again.`,
-      );
+      return {
+        answer: refusal(
+          "invalid_request",
+          `Item \`${id}\` is not checked on this gateway: send \`every\` to check it again.`,
+        ),
+      };
     }
   }
-  const changed = forSil
-    ? await callRoute(api, WRITE, body, caller)
-    : await readItem(api, caller, id);
-  if (changed.kind === "refused") return changed.body;
-  const item = changed.body["item"] as Item;
+  const changed = forSil ? await silItem(api, body, caller) : await readItem(api, caller, id);
+  if (changed.kind === "refused") return { answer: changed.body };
+  const { item } = changed;
   try {
-    return { ...changed.body, item: { ...item, every: await syncJob(api, item, every, origin) } };
+    const kept = { ...item, every: await syncJob(api, item, every, origin) };
+    return { answer: { status: "ok", item: kept }, ...(forSil ? { changed: id } : {}) };
   } catch (err) {
     logFailure(api, "change", err, id);
-    return refusal(
-      "retryable",
-      forSil
-        ? `sil changed item \`${id}\` and this gateway did not: ask again to check it.`
-        : `This gateway could not change how often item \`${id}\` is checked: try again.`,
-    );
+    return {
+      answer: refusal(
+        "retryable",
+        forSil
+          ? `sil changed item \`${id}\` and this gateway did not: ask again to check it.`
+          : `This gateway could not change how often item \`${id}\` is checked: try again.`,
+      ),
+      ...(forSil ? { changed: id } : {}),
+    };
   }
 }
 
@@ -481,33 +528,33 @@ async function staysLive(
   if (state !== undefined) return state === "tracking" || state === "paused";
   const read = await readItem(api, caller, id);
   if (read.kind === "refused") return false;
-  const now = (read.body["item"] as Item).state;
-  return now === "tracking" || now === "paused";
+  return read.item.state === "tracking" || read.item.state === "paused";
 }
 
 async function remove(
   api: PluginAPI,
   caller: Caller,
   body: Record<string, unknown> & { id?: string },
-): Promise<Answer> {
-  const removed = await callRoute(api, WRITE, body, caller);
-  if (removed.kind === "ok" || removed.body.status === "not_found") {
-    const id = String(body.id);
-    // sil has let it go: a job left behind ends on its own next run, which sil answers not_found.
-    await syncJob(api, { id, state: "gone" }).catch((err: unknown) =>
-      logFailure(api, "remove", err, id),
-    );
+): Promise<Acted> {
+  const removed = await silWrite(api, body, caller);
+  if (removed.kind === "refused" && removed.body.status !== "not_found") {
+    return { answer: removed.body };
   }
-  return removed.body;
+  const id = String(body.id);
+  // sil has let it go: a job left behind ends on its own next run, which sil answers not_found.
+  await syncJob(api, { id, state: "gone" }).catch((err: unknown) =>
+    logFailure(api, "remove", err, id),
+  );
+  return removed.kind === "ok" ? { answer: removed.body, changed: id } : { answer: removed.body };
 }
 
 async function list(api: PluginAPI, caller: Caller): Promise<Answer> {
-  const read = await callRoute(api, READ, {}, caller);
+  const read = await silRead(api, caller);
   if (read.kind === "refused") return read.body;
   const jobs = new Map(
     (await jobsNamed(ITEM_JOB)).map((job) => [job.name.slice(ITEM_JOB.length), job]),
   );
-  const items = (read.body["items"] as Item[]).map((item) => {
+  const items = read.body.items.map((item) => {
     const job = jobs.get(item.id);
     return job === undefined ? item : { ...item, ...everyOf(job), ...checkedOf(job) };
   });
@@ -515,10 +562,10 @@ async function list(api: PluginAPI, caller: Caller): Promise<Answer> {
 }
 
 /** A change that sends sil nothing still answers the item as it stands. */
-async function readItem(api: PluginAPI, caller: Caller, id: string): Promise<Called> {
-  const read = await callRoute(api, READ, {}, caller);
+async function readItem(api: PluginAPI, caller: Caller, id: string): Promise<ItemAnswer> {
+  const read = await silRead(api, caller);
   if (read.kind === "refused") return read;
-  const item = (read.body["items"] as Item[]).find((one) => one.id === id);
+  const item = read.body.items.find((one) => one.id === id);
   return item === undefined
     ? {
         kind: "refused",
@@ -527,7 +574,54 @@ async function readItem(api: PluginAPI, caller: Caller, id: string): Promise<Cal
           `Item \`${id}\` is not on the buyer's watchlist: list it for its items' ids.`,
         ),
       }
-    : { kind: "ok", body: { status: "ok", item } };
+    : { kind: "ok", item };
+}
+
+type ItemAnswer = { kind: "ok"; item: Item } | { kind: "refused"; body: RefusalBody };
+
+/** An add or change: sil's write must answer the item it wrote. */
+async function silItem(
+  api: PluginAPI,
+  body: Record<string, unknown>,
+  caller: Caller,
+): Promise<ItemAnswer> {
+  const written = await silWrite(api, body, caller);
+  if (written.kind === "refused") return written;
+  return written.body.item === undefined
+    ? { kind: "refused", body: unread(api, WRITE, "an add or change answered no item") }
+    : { kind: "ok", item: written.body.item };
+}
+
+const silWrite = (api: PluginAPI, body: Record<string, unknown>, caller: Caller) =>
+  silCall<Written>(api, WRITE, ANSWERS.write, body, caller);
+const silRead = (api: PluginAPI, caller: Caller) =>
+  silCall<Listed>(api, READ, ANSWERS.read, {}, caller);
+const silCheck = (api: PluginAPI, id: string, caller: Caller) =>
+  silCall<Checked>(api, CHECK, ANSWERS.check, { id }, caller);
+
+/** One sil call whose answer is checked against its schema before anything reads it. */
+async function silCall<T>(
+  api: PluginAPI,
+  route: ShoppingCall,
+  schema: Validator,
+  body: Record<string, unknown>,
+  caller: Caller,
+): Promise<Sil<T>> {
+  const called = await callRoute(api, route, body, caller);
+  if (called.kind === "refused") return called;
+  if (schema.Check(called.body)) return { kind: "ok", body: called.body as T };
+  const [first] = schema.Errors(called.body);
+  const why = first === undefined ? "unknown" : `${first.instancePath} ${first.message}`;
+  return { kind: "refused", body: unread(api, route, why) };
+}
+
+/** An answer this plugin cannot read is a broken contract: logged, and never guessed at. */
+function unread(api: PluginAPI, route: ShoppingCall, why: string): RefusalBody {
+  api.logger.error("sil_watchlist_answer_unread", { path: route.path, why });
+  return refusal(
+    "retryable",
+    "sil answered in a shape this plugin does not read: update the sil plugin.",
+  );
 }
 
 function checkTool(api: PluginAPI, jobId: string, run: Run): ToolDefinition {
@@ -543,12 +637,12 @@ function checkTool(api: PluginAPI, jobId: string, run: Run): ToolDefinition {
       }
       const id = job.name.slice(ITEM_JOB.length);
       const caller = { ...run.caller, toolCallId: callId };
-      const checked = await callRoute(api, CHECK, { id }, caller);
+      const checked = await silCheck(api, id, caller);
       if (checked.kind === "refused" && checked.body.status !== "not_found") {
         // Fails the run: the scheduler keeps the failure in its history, and nothing is said.
         throw new Error(`${CHECK_TOOL}: item ${id} unchecked: ${checked.body.status}`);
       }
-      const answer = checked.kind === "ok" ? (checked.body as unknown as Checked) : undefined;
+      const answer = checked.kind === "ok" ? checked.body : undefined;
       const item: Synced = answer === undefined ? { id, state: "gone" } : syncedOf(id, answer);
       await locked(id, async () => {
         // Keyed on the state: a live item owes no tell, whatever else the answer carries.
@@ -599,7 +693,7 @@ async function tellOrConfirm(
     return false;
   }
   if (tell !== undefined && ran === "ok") {
-    const told = await callRoute(api, WRITE, { action: "told", id }, caller);
+    const told = await silWrite(api, { action: "told", id }, caller);
     if (told.kind === "refused") {
       throw new Error(`${CHECK_TOOL}: item ${id} tell unconfirmed: ${told.body.status}`);
     }

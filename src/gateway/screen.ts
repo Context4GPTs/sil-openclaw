@@ -14,7 +14,7 @@ import { latestSession, readAnswer, signedInPrincipal } from "../lib/answers.js"
 import { requestSchema } from "../lib/artifacts.js";
 import { readHostVersion } from "../lib/host-wiring.js";
 import { logScreen } from "../lib/screen-log.js";
-import { callRoute, type RefusalBody } from "../lib/shopping-call.js";
+import { callRoute, type RefusalBody, type StatusBody } from "../lib/shopping-call.js";
 import type { Caller } from "../lib/sil-client.js";
 import { readInstalledVersion } from "../lib/version-advisory.js";
 import { SHOPPING_TOOLS, type ShoppingToolName } from "../tools/catalog.js";
@@ -169,7 +169,7 @@ async function answerCall(
   parsed: ParsedCall,
   scopes: readonly string[],
   caller: Caller,
-): Promise<{ status: string } & Record<string, unknown>> {
+): Promise<StatusBody> {
   switch (parsed.kind) {
     case "route":
       return (await callRoute(api, parsed.route, parsed.body, caller)).body;
