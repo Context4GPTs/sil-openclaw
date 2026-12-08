@@ -61,10 +61,6 @@ const ITEM_JOB = "sil-watchlist:";
 /** The host sends it to screens as `plugin.sil.watchlist`. */
 const WATCHLIST_EVENT = "watchlist";
 const TELL_JOB = "sil-watchlist-tell:";
-/** A screen conversation's key, as the host's `sessions.create` makes it; an incognito one
- * (`dashboard:incognito-<uuid>`) is left out, as it may not outlive the tell it would get. */
-const DASHBOARD_KEY =
-  /^agent:([^:]+):dashboard:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /** The host runs a script job in session `…cron:<job id>:trigger`; nothing else is named so. */
 const CHECK_SESSION = /(?:^|:)cron:([^:]+):trigger$/;
 /** aria's actions on the write route; `told` is the check's alone. */
@@ -134,40 +130,16 @@ function isEvery(value: unknown): value is Every {
   return typeof value === "string" && Object.hasOwn(EVERY, value);
 }
 
-/**
- * The conversation a screen names, as a job's origin, or why it is refused. Only a screen
- * conversation is one: the key `sessions.create` makes, `agent:<agent id>:dashboard:<uuid>`
- * (OpenClaw 2026.11.3 `buildDashboardSessionKey`), held in that agent's store.
- */
-export async function screenOrigin(
-  api: PluginAPI,
-  sessionKey: string,
-): Promise<{ kind: "origin"; origin: Origin } | { kind: "refused"; message: string }> {
-  const agentId = DASHBOARD_KEY.exec(sessionKey)?.[1];
-  if (agentId === undefined) {
-    return {
-      kind: "refused",
-      message: "`sessionKey` names no screen conversation: send the one Studio shows.",
-    };
-  }
-  const store = api.runtime?.agent?.session;
-  // A host that cannot show its sessions cannot vouch for one: refused, never assumed.
-  if (store === undefined) {
-    api.logger.warn("sil_watchlist_session_unreadable", {});
-    return {
-      kind: "refused",
-      message: "This gateway cannot show its conversations, so none can be named.",
-    };
-  }
-  return (await store.getSessionEntryAsync({ agentId, sessionKey })) === undefined
-    ? { kind: "refused", message: "`sessionKey` names a conversation this gateway does not hold." }
-    : { kind: "origin", origin: { agentId, sessionKey } };
-}
-
 export interface Origin {
   agentId: string;
   sessionKey: string;
 }
+
+/** The conversation a new job would notify in, asked for only by an action that makes a job:
+ * an add, or a change that brings back an item with no job. */
+export type OriginSource = () => Promise<
+  { kind: "origin"; origin: Origin } | { kind: "refused"; answer: RefusalBody }
+>;
 
 /** sil's write answer: the item added or changed, or the id taken off. */
 type Written = {
@@ -365,10 +337,17 @@ function watchlistTool(
     parameters,
     async execute(callId, params) {
       const caller = { ...run.caller, toolCallId: callId };
-      const origin =
-        ctx.agentId !== undefined && ctx.sessionKey !== undefined
-          ? { agentId: ctx.agentId, sessionKey: ctx.sessionKey }
-          : undefined;
+      const { agentId, sessionKey } = ctx;
+      const origin: OriginSource = async () =>
+        agentId !== undefined && sessionKey !== undefined
+          ? { kind: "origin", origin: { agentId, sessionKey } }
+          : {
+              kind: "refused",
+              answer: refusal(
+                "invalid_request",
+                "This needs a conversation to notify in; nothing was changed.",
+              ),
+            };
       const answer = await watchlistAct(api, caller, params, origin);
       if (answer["status"] === "ok") keepAnswer(api, callId, run.conversation, answer);
       return jsonResult(answer);
@@ -382,7 +361,7 @@ export async function watchlistAct(
   api: PluginAPI,
   caller: Caller,
   params: Record<string, unknown>,
-  origin: Origin | undefined,
+  origin: OriginSource,
 ): Promise<Answer> {
   const { action, every, ...rest } = params as { action: unknown; every?: unknown };
   if (every !== undefined && !isEvery(every)) {
@@ -404,7 +383,7 @@ async function acted(
   caller: Caller,
   body: Record<string, unknown> & { action: unknown },
   every: Every | undefined,
-  origin: Origin | undefined,
+  origin: OriginSource,
 ): Promise<Acted> {
   switch (body.action) {
     case "add":
@@ -433,24 +412,18 @@ async function add(
   caller: Caller,
   body: Record<string, unknown>,
   every: Every | undefined,
-  origin: Origin | undefined,
+  origin: OriginSource,
 ): Promise<Acted> {
   if (every === undefined) {
     return { answer: refusal("invalid_request", "`add` takes `every`: hour, day or week.") };
   }
-  if (origin === undefined) {
-    return {
-      answer: refusal(
-        "invalid_request",
-        "An item is added from a conversation; nothing was added.",
-      ),
-    };
-  }
+  const from = await origin();
+  if (from.kind === "refused") return { answer: from.answer };
   const added = await silItem(api, body, caller);
   if (added.kind === "refused") return { answer: added.body };
   const { item } = added;
   try {
-    const kept = { ...item, every: await syncJob(api, item, every, origin) };
+    const kept = { ...item, every: await syncJob(api, item, every, from.origin) };
     return { answer: { status: "ok", item: kept }, changed: item.id };
   } catch (err) {
     logFailure(api, "add", err, item.id);
@@ -482,14 +455,15 @@ async function change(
   caller: Caller,
   body: Record<string, unknown> & { id?: string; state?: string },
   every: Every | undefined,
-  origin: Origin | undefined,
+  origin: OriginSource,
 ): Promise<Acted> {
   const id = String(body.id);
   const forSil = Object.keys(body).some((key) => key !== "action" && key !== "id");
-  // Refused before sil is written: a live item this gateway cannot schedule must not be armed.
-  if (every === undefined || origin === undefined) {
-    const jobless = (await jobsNamed(`${ITEM_JOB}${id}`)).length === 0;
-    if (jobless && (await staysLive(api, caller, id, body.state))) {
+  // Settled before sil is written: a live item this gateway cannot schedule must not be armed.
+  let made: Origin | undefined;
+  const jobless = (await jobsNamed(`${ITEM_JOB}${id}`)).length === 0;
+  if (jobless && (await staysLive(api, caller, id, body.state))) {
+    if (every === undefined) {
       return {
         answer: refusal(
           "invalid_request",
@@ -497,12 +471,15 @@ async function change(
         ),
       };
     }
+    const from = await origin();
+    if (from.kind === "refused") return { answer: from.answer };
+    made = from.origin;
   }
   const changed = forSil ? await silItem(api, body, caller) : await readItem(api, caller, id);
   if (changed.kind === "refused") return { answer: changed.body };
   const { item } = changed;
   try {
-    const kept = { ...item, every: await syncJob(api, item, every, origin) };
+    const kept = { ...item, every: await syncJob(api, item, every, made) };
     return { answer: { status: "ok", item: kept }, ...(forSil ? { changed: id } : {}) };
   } catch (err) {
     logFailure(api, "change", err, id);

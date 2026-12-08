@@ -19,7 +19,7 @@ import type { Caller } from "../lib/sil-client.js";
 import { readInstalledVersion } from "../lib/version-advisory.js";
 import { SHOPPING_TOOLS, type ShoppingToolName } from "../tools/catalog.js";
 import { readWhoami } from "../tools/identity.js";
-import { screenOrigin, watchlistAct, WATCHLIST_TOOL, type Origin } from "../tools/watchlist.js";
+import { watchlistAct, WATCHLIST_TOOL, type OriginSource } from "../tools/watchlist.js";
 
 export const ANSWER_METHOD = "sil.answer";
 export const CALL_METHOD = "sil.call";
@@ -177,7 +177,7 @@ async function answerCall(
       return await readWhoami(api, caller);
     case "watchlist": {
       // The watchlist runs aria's own action code, so the gateway's job follows every tap.
-      const gate = await watchlistGate(api, parsed, scopes);
+      const gate = watchlistGate(api, parsed, scopes);
       return gate.kind === "refused"
         ? gate.answer
         : await watchlistAct(api, caller, parsed.body, gate.origin);
@@ -185,25 +185,51 @@ async function answerCall(
   }
 }
 
-/** A screen's watchlist call, let through with the conversation a new job tells in, or
- * refused: a read-only device may list; a change needs `operator.write`. */
-async function watchlistGate(
+/** A screen's watchlist call, let through with where a new job would notify, or refused: a
+ * read-only device may list; a change needs `operator.write`. */
+function watchlistGate(
   api: PluginAPI,
   parsed: { body: Record<string, unknown>; sessionKey: string | undefined },
   scopes: readonly string[],
-): Promise<{ kind: "go"; origin?: Origin } | { kind: "refused"; answer: RefusalBody }> {
+): { kind: "go"; origin: OriginSource } | { kind: "refused"; answer: RefusalBody } {
   const writes = parsed.body["action"] !== "list";
   if (writes && !scopes.some((scope) => WRITE_SCOPES.has(scope))) {
     return refusedWith(
       "This device can only read the watchlist: pair it with write access to change it.",
     );
   }
-  if (parsed.sessionKey === undefined) return { kind: "go" };
-  let named: Awaited<ReturnType<typeof screenOrigin>>;
+  // Studio sends the conversation it shows on every call; it is read only if a job is made.
+  return { kind: "go", origin: () => screenOrigin(api, parsed.sessionKey) };
+}
+
+/**
+ * The Studio conversation a new job notifies in: the key `sessions.create` makes,
+ * `agent:<agent id>:dashboard:<uuid>` (OpenClaw 2026.11.3 `buildDashboardSessionKey`), held in
+ * that agent's store. Any other conversation Studio shows cannot take a notification.
+ */
+async function screenOrigin(
+  api: PluginAPI,
+  sessionKey: string | undefined,
+): ReturnType<OriginSource> {
+  const agentId = sessionKey === undefined ? undefined : DASHBOARD_KEY.exec(sessionKey)?.[1];
+  if (sessionKey === undefined || agentId === undefined) return refusedWith(NO_LANDING);
+  const store = api.runtime?.agent?.session;
+  // A host that cannot show its sessions cannot vouch for one: refused, never assumed.
+  if (store === undefined) {
+    return refusedWith(
+      "This gateway cannot show its conversations, so a notification has nowhere to land.",
+    );
+  }
   try {
-    named = await screenOrigin(api, parsed.sessionKey);
+    const held = await store.getSessionEntryAsync({ agentId, sessionKey });
+    return held === undefined
+      ? refusedWith(NO_LANDING)
+      : { kind: "origin", origin: { agentId, sessionKey } };
   } catch (err) {
+    // Only a dashboard-shaped key reaches here: it names no chat handle, so it may be logged.
     logScreen(api, "error", "session_lookup_failed", {
+      agent_id: agentId,
+      session_key: sessionKey,
       cause: err instanceof Error ? err.message : String(err),
     });
     return {
@@ -214,10 +240,17 @@ async function watchlistGate(
       },
     };
   }
-  return named.kind === "refused"
-    ? refusedWith(named.message)
-    : { kind: "go", origin: named.origin };
 }
+
+/** Studio sent the conversation it shows; it is not one a notification can land in. */
+const NO_LANDING =
+  "The conversation open in Studio is not one a notification can land in: open a conversation" +
+  " in Studio and add it from there.";
+
+/** A screen conversation's key, as the host's `sessions.create` makes it; an incognito one
+ * (`dashboard:incognito-<uuid>`) is left out, as it may not outlive the notification. */
+const DASHBOARD_KEY =
+  /^agent:([^:]+):dashboard:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 function refusedWith(message: string): { kind: "refused"; answer: RefusalBody } {
   return { kind: "refused", answer: { status: "invalid_request", message } };
