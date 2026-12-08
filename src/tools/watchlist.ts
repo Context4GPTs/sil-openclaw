@@ -1,9 +1,9 @@
 /**
  * The buyer's watchlist. sil keeps each item (the variant, when, then, and whether the buyer was
  * told); this gateway keeps its cadence as one job per item, which calls `shopping_watchlist_check`
- * and nothing else. A check that holds has aria tell the buyer in the item's conversation, waits
- * for that turn and confirms the tell to sil, then the job is turned off, kept with its cadence
- * and conversation for Track again.
+ * and nothing else. A check that holds has aria tell the buyer in the item's conversation; once
+ * the check's run is over, a step after it waits for that turn and confirms the tell to sil, then
+ * the job is turned off, kept with its cadence and conversation for Track again.
  */
 
 import { randomUUID } from "node:crypto";
@@ -43,15 +43,20 @@ const CHECK: ShoppingCall = { name: CHECK_TOOL, method: "POST", path: "/watchlis
 const EVERY = { hour: 3_600_000, day: 86_400_000, week: 604_800_000 } as const;
 type Every = keyof typeof EVERY;
 
-/** How long a check waits for its tell turn to finish; one still running is confirmed next run. */
-const TELL_WAIT_MS = 90_000;
-/** The host fails a script that returns no object. Its time holds the tell wait and sil's calls. */
+/** How long the step after a check waits for its tell turn; one still running then is confirmed
+ * by the next run. */
+const TELL_WAIT_MS = 600_000;
+/** How often that step looks whether the tell turn is over. */
+const TELL_POLL_MS = 2_000;
+/** A told sil deferred (the mail provider failed) is confirmed again by a check this much later. */
+const TOLD_RETRY_MS = 60_000;
+/** The host fails a script that returns no object. */
 const CHECK_PAYLOAD = {
   kind: "script",
   script: `await ${CHECK_TOOL}({});\nreturn {};`,
   toolsAllow: [CHECK_TOOL],
   toolBudget: 1,
-  timeoutSeconds: TELL_WAIT_MS / 1000 + 60,
+  timeoutSeconds: 60,
 } as const satisfies CronPayload;
 /** Day month year, as the buyer reads a date. */
 const READ_ON = new Intl.DateTimeFormat("en-GB", {
@@ -60,7 +65,7 @@ const READ_ON = new Intl.DateTimeFormat("en-GB", {
   year: "numeric",
   timeZone: "UTC",
 });
-/** How often a wait on a job's run looks whether it is over. */
+/** How often the step after a check looks whether the check's run is over. */
 const SETTLE_POLL_MS = 500;
 const ITEM_JOB = "sil-watchlist:";
 /** The host sends it to screens as `plugin.sil.watchlist`. */
@@ -707,33 +712,45 @@ function checkTool(api: PluginAPI, jobId: string, run: Run): ToolDefinition {
       const item: Synced = answer === undefined ? { id, state: "gone" } : syncedOf(id, answer);
       // Only a tracking item keeps its job on: any other state may switch this very job.
       const quiet = item.state === "tracking";
+      let turn: CronJob | undefined;
       // Keyed on the state: a live item owes no tell, whatever else the answer carries.
       if (answer !== undefined && settled(answer) && !answer.told) {
-        item.told = await tell(api, caller, job, id, answer);
+        turn = await locked(id, () => tellJob(api, job, id, answer));
       }
       if (quiet) await locked(id, () => sync(api, item));
       // Done once this run has settled: the host records a run whose job is disabled or removed
-      // mid-run as failed ("Cron job disabled by operator.").
-      if (!quiet) void settleAfterRun(api, job.id, item);
+      // mid-run as failed ("Cron job disabled by operator."), and a tell waited for in the run
+      // would hold its slot.
+      if (!quiet) void settleAfterRun(api, caller, job, item, turn);
       api.logger.info("sil_watchlist_checked", {
         item_id: id,
         job_id: job.id,
         state: item.state,
         holds: answer?.holds ?? false,
         told: item.told ?? null,
+        tell_job_id: turn?.id ?? null,
       });
       return jsonResult({ state: item.state });
     },
   };
 }
 
-/** Syncs an item once its job's run is over, then announces it; the wait ends at the run's own
- * timeout, and a sync it misses waits for the next run or start. */
-async function settleAfterRun(api: PluginAPI, jobId: string, item: Synced): Promise<void> {
+/** Once the item job's run is over: confirms the tell `turn`, if one is owed, then syncs the item
+ * and announces it. The wait for the run ends at its own timeout; anything this step misses waits
+ * for the next run or start. */
+async function settleAfterRun(
+  api: PluginAPI,
+  caller: Caller,
+  job: CronJob,
+  item: Synced,
+  turn: CronJob | undefined,
+): Promise<void> {
   try {
-    await jobOnceIdle(jobId, CHECK_PAYLOAD.timeoutSeconds * 1000);
+    await jobOnceIdle(job.id, CHECK_PAYLOAD.timeoutSeconds * 1000, SETTLE_POLL_MS);
+    const deferred = turn !== undefined && (await confirmTell(api, caller, job, item, turn.id));
     await locked(item.id, () => sync(api, item));
     announce(api, item.id);
+    if (deferred) await checkAgainLater(api, job.id, item.id);
   } catch (err) {
     logFailure(api, "settle", err, item.id);
   }
@@ -750,47 +767,70 @@ function syncedOf(id: string, checked: Checked): Synced {
 }
 
 /**
- * The tell owed for a found or ended item: its turn in the item's conversation, waited for in
- * this run; once it reads `ok`, confirmed to sil (true). A turn still running at the wait's end is
- * confirmed by the next run; a failed or skipped one is made afresh by it.
+ * Waits for the tell turn and confirms it to sil, setting `item` to what sil then holds: told, or
+ * gone. Answers whether sil deferred it (the mail provider failed). A turn not over, failed or
+ * skipped, a refusal, or a scheduler that throws, is logged and left for the next run.
  */
-async function tell(
+async function confirmTell(
   api: PluginAPI,
   caller: Caller,
   job: CronJob,
-  id: string,
-  checked: Settled,
+  item: Synced,
+  tellId: string,
 ): Promise<boolean> {
-  // Waited for outside the item's lock, so the buyer's own actions on it never queue behind it.
-  const turn = await locked(id, () => tellJob(api, job, id, checked));
-  const ran = await jobOnceIdle(turn.id, TELL_WAIT_MS, true);
+  const id = item.id;
+  let ran: CronJob | undefined;
+  try {
+    ran = await jobOnceIdle(tellId, TELL_WAIT_MS, TELL_POLL_MS, true);
+  } catch (err) {
+    logFailure(api, "tell_wait", err, id);
+    return false;
+  }
   const status = ran === undefined ? "gone" : (ran.state?.lastRunStatus ?? "running");
   if (status !== "ok") {
-    api.logger.info("sil_watchlist_tell_unconfirmed", { item_id: id, job_id: turn.id, status });
+    api.logger.info("sil_watchlist_tell_unconfirmed", { item_id: id, job_id: tellId, status });
     return false;
   }
   const told = await silTold(api, { action: "told", id, ...conversationUrl(job) }, caller);
-  if (told.kind === "refused" && told.body.status === "retryable" && told.unread !== true) {
-    // The buyer was told here; only the mail waits. The run ends ok and the tell job stays, so
-    // the next run confirms again: `told` is idempotent on sil.
+  if (told.kind === "ok") {
+    item.told = true;
+    api.logger.info("sil_watchlist_told", { item_id: id, job_id: tellId });
+    // "failed" is the provider's permanent refusal, recorded once by sil: confirmed, nothing owed.
+    const level = told.email === "failed" ? "warn" : "info";
+    api.logger[level]("sil_watchlist_email", { item_id: id, email: told.email });
+    return false;
+  }
+  const sils = told.unread !== true;
+  if (sils && told.body.status === "not_found") {
+    item.state = "gone";
+    api.logger.info("sil_watchlist_told_gone", { item_id: id, job_id: tellId });
+    return false;
+  }
+  if (sils && told.body.status === "retryable") {
+    // The buyer was told here; only the mail waits. The tell job stays, so the next check
+    // confirms again: `told` is idempotent on sil.
     api.logger.warn("sil_watchlist_email", {
       item_id: id,
-      job_id: turn.id,
+      job_id: tellId,
       email: "retryable",
       cause: told.body.message,
     });
-    return false;
+    return true;
   }
-  if (told.kind === "refused") {
-    const { status } = told.body;
-    api.logger.warn("sil_watchlist_told_refused", { item_id: id, job_id: turn.id, status });
-    throw new Error(`${CHECK_TOOL}: item ${id} tell unconfirmed: ${status}`);
-  }
-  api.logger.info("sil_watchlist_told", { item_id: id, job_id: turn.id });
-  // "failed" is the provider's permanent refusal, recorded once by sil: confirmed, nothing owed.
-  const level = told.email === "failed" ? "warn" : "info";
-  api.logger[level]("sil_watchlist_email", { item_id: id, email: told.email });
-  return true;
+  api.logger.error("sil_watchlist_told_refused", {
+    item_id: id,
+    job_id: tellId,
+    status: told.body.status,
+  });
+  return false;
+}
+
+/** Runs the item's check again after `TOLD_RETRY_MS`; a scheduler that fails leaves it to the
+ * job's own cadence. */
+async function checkAgainLater(api: PluginAPI, jobId: string, id: string): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, TOLD_RETRY_MS));
+  const run = await requestRun(api, cron(), jobId, id);
+  api.logger.info("sil_watchlist_check_requested", { item_id: id, job_id: jobId, run });
 }
 
 /** Where the buyer reads the tell in Studio, `#c/<key>` as Studio routes it: only for a Studio
@@ -875,6 +915,7 @@ async function requestRun(
 async function jobOnceIdle(
   jobId: string,
   waitMs: number,
+  pollMs: number,
   ran = false,
 ): Promise<CronJob | undefined> {
   const deadline = Date.now() + waitMs;
@@ -884,7 +925,7 @@ async function jobOnceIdle(
       job === undefined ||
       (job.state?.runningAtMs === undefined && (!ran || job.state?.lastRunStatus !== undefined));
     if (idle || Date.now() > deadline) return job;
-    await new Promise((resolve) => setTimeout(resolve, SETTLE_POLL_MS));
+    await new Promise((resolve) => setTimeout(resolve, pollMs));
   }
 }
 
