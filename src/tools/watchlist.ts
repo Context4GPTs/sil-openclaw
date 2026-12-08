@@ -742,12 +742,13 @@ function tellTurn(checked: Settled): { message: string; toolsAllow: string[] } {
     const to = shipTo === undefined ? "your address" : JSON.stringify(shipTo);
     return {
       message:
-        `An item on the buyer's watchlist can be ordered now. ${here}. First call shopping_offers` +
-        ` with ids ["${variant.id}"]${ask}; the id is for that call. Then, in one or two` +
-        " sentences, name the product and the variant as the offers answer names them, say it" +
-        ` can now be ordered to ${to} for ${money(offer.price)} at <the shop>, as sil read it on` +
-        ` ${day(offer.read_on)}, and give that shop's https link from the offers answer in words.`,
-      toolsAllow: ["shopping_offers"],
+        `An item on the buyer's watchlist can be ordered now. ${here}. Call shopping_product_get` +
+        ` with ids ["${variant.id}"], then shopping_offers with the same ids${ask}; the id is` +
+        " for those calls. Then, in one or two sentences, name the product and the variant" +
+        ` as the product answer names them, say it can now be ordered to ${to} for` +
+        ` ${money(offer.price)} at <the shop>, as sil read it on ${day(offer.read_on)}, and give` +
+        " that shop's https link from the offers answer in words.",
+      toolsAllow: ["shopping_product_get", "shopping_offers"],
     };
   }
   const why = checked.state === "ended" ? ENDED[checked.ended] : "";
