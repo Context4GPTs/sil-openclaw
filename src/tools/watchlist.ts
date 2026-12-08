@@ -84,8 +84,8 @@ const ARIA_WRITES = new Set(["add", "change", "remove", "notify"]);
 const DESCRIPTION =
   "The buyer's watchlist, one variant an item: `add` one only on their yes, with when it can be" +
   " ordered (`ship_to`, `at_most`) and how often to check (`every`); `list`, `change` (price," +
-  " address, `every`, or `state` paused or tracking) or `remove` one; `notify` turns its email on" +
-  " or off. Money is in the minor unit: €130 is 13000.";
+  " address, `every`, or `state` paused or tracking) or `remove` one; `notify` turns the buyer's" +
+  " watchlist email on or off. Money is in the minor unit: €130 is 13000.";
 
 type State = "tracking" | "paused" | "found" | "ended";
 type Ending = "variant_gone" | "expired" | "address_gone";
