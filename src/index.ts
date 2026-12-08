@@ -123,6 +123,13 @@ export default definePluginEntry({
       });
     }
 
+    if (getStudioUrl()?.startsWith("http:") === true) {
+      api.logger.warn("sil_plugin_studio_url_unlinked", {
+        studio_url: getStudioUrl(),
+        message: "sil links a watchlist email only to an https Studio: these emails carry no link.",
+      });
+    }
+
     api.logger.info("sil_plugin_loaded", {
       message: "sil plugin registered.",
       data_dir: dataDir,

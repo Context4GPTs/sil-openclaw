@@ -789,11 +789,12 @@ async function tell(
 }
 
 /** Where the buyer reads the tell in Studio, `#c/<key>` as Studio routes it: only for a Studio
- * conversation, as any other key may name a chat handle, and only with `studio_url` set. */
+ * conversation, as any other key may name a chat handle, and only with an https `studio_url`,
+ * the one sil takes. */
 function conversationUrl(job: CronJob): { conversation_url?: string } {
   const studio = getStudioUrl();
   const key = job.sessionKey;
-  return studio === undefined || key === undefined || !DASHBOARD_KEY.test(key)
+  return studio?.startsWith("https:") !== true || key === undefined || !DASHBOARD_KEY.test(key)
     ? {}
     : { conversation_url: `${studio}/#c/${key}` };
 }
