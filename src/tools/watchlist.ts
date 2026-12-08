@@ -129,16 +129,25 @@ function isEvery(value: unknown): value is Every {
 }
 
 /** The conversation a screen names, as a job's origin: `agent:<id>:…` of an agent this gateway
- * runs, never a job's own run. `undefined` refuses it. */
-export function screenOrigin(
-  config: Record<string, unknown>,
+ * runs, held in that agent's session store, never a job's own run. `undefined` refuses it. */
+export async function screenOrigin(
+  api: PluginAPI,
   sessionKey: string,
-): Origin | undefined {
+): Promise<Origin | undefined> {
   const [, agentId, rest] = /^agent:([^:]+):(.+)$/.exec(sessionKey) ?? [];
   if (agentId === undefined || rest === undefined || /(?:^|:)(?:cron|subagent):/.test(rest)) {
     return undefined;
   }
-  return agentIds(config).has(agentId) ? { agentId, sessionKey } : undefined;
+  if (!agentIds(api.config).has(agentId)) return undefined;
+  const store = api.runtime?.agent?.session;
+  // A host that cannot show its sessions cannot vouch for one: refused, never assumed.
+  if (store === undefined) {
+    api.logger.warn("sil_watchlist_session_unreadable", {});
+    return undefined;
+  }
+  return (await store.getSessionEntryAsync({ agentId, sessionKey })) === undefined
+    ? undefined
+    : { agentId, sessionKey };
 }
 
 export interface Origin {

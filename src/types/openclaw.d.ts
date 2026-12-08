@@ -64,15 +64,24 @@ declare module "openclaw/plugin-sdk/plugin-entry" {
      * Optional because a host that does not supply it must degrade to an
      * INCONCLUSIVE compat check (no finding), never a fabricated verdict.
      *
-     * The rest of the facade (`agent`, `llm`, `system`, `state`,
-     * `subagent`, `config.mutateConfigFile`, …) is deliberately NOT
-     * declared: this plugin detects and surfaces, it never mutates host
-     * state. Add back the exact member a tool needs when it needs it.
+     * `agent.session.getSessionEntryAsync` reads one conversation's entry, so a screen's
+     * session key is checked against the store. The rest of the facade is deliberately NOT
+     * declared: add back the exact member a tool needs when it needs it.
      *
      * NOTE: `api.version` (not declared) is the PLUGIN's own version, not
      * the host's — an easy and silent mis-read.
      */
-    runtime?: { version?: string };
+    runtime?: {
+      version?: string;
+      agent?: {
+        session?: {
+          getSessionEntryAsync(params: {
+            agentId: string;
+            sessionKey: string;
+          }): Promise<Record<string, unknown> | undefined>;
+        };
+      };
+    };
   }
 
   export interface ToolDefinition {
@@ -198,14 +207,12 @@ declare module "openclaw/plugin-sdk/plugin-entry" {
   ) => void;
 
   /** The host hands the handler `{req, params, client, isWebchatConnect, respond,
-   * context}`; only the two members sil consumes are declared, per this file's
-   * minimal-subset discipline. `client` / `context` / `req` are deliberately
-   * absent — transport authz is the host's (it runs the scope check before us)
-   * and principal binding is ours (the sil account that stored the page), so
-   * reading the socket would be a third, wrong, source of truth. */
+   * context}`. The host checks the method's own scope before us; `client.connect.scopes` is
+   * read only where one method serves a read and a write (the watchlist on `sil.call`). */
   export type GatewayRequestHandler = (opts: {
     params: Record<string, unknown>;
     respond: RespondFn;
+    client?: { connect?: { scopes?: readonly string[] } } | null;
   }) => Promise<void> | void;
 
   export interface ToolResult {

@@ -24,6 +24,8 @@ import { screenOrigin, watchlistAct, WATCHLIST_TOOL, type Origin } from "../tool
 export const ANSWER_METHOD = "sil.answer";
 export const CALL_METHOD = "sil.call";
 const WHOAMI_TOOL = "sil_whoami";
+/** What lets a device change the watchlist: the host's write scope, or admin above it. */
+const WRITE_SCOPES: ReadonlySet<string> = new Set(["operator.write", "operator.admin"]);
 
 /** Unknown ≡ expired ≡ another account's ≡ signed out: one body, and never a method error,
  * which a screen reads as a transport fault and retries forever. */
@@ -82,7 +84,10 @@ export function registerScreenMethods(api: PluginAPI): void {
   );
   api.registerGatewayMethod(
     CALL_METHOD,
-    ({ params, respond }) => guarded(api, respond, () => call(api, run, params, respond)),
+    ({ params, respond, client }) =>
+      guarded(api, respond, () =>
+        call(api, run, params, client?.connect?.scopes ?? [], respond),
+      ),
     { scope: "operator.read" },
   );
 }
@@ -125,11 +130,17 @@ async function call(
   api: PluginAPI,
   run: Run,
   params: Record<string, unknown>,
+  scopes: readonly string[],
   respond: RespondFn,
 ): Promise<void> {
-  const parsed = parseCall(api, params);
+  const parsed = parseCall(params);
   if ("invalid" in parsed) {
     invalid(api, respond, parsed.invalid);
+    return;
+  }
+  const refused = "sessionKey" in parsed ? await watchlistRefusal(api, parsed, scopes) : undefined;
+  if (typeof refused === "string") {
+    invalid(api, respond, refused);
     return;
   }
   const { tool, body, requestId, by } = parsed;
@@ -149,8 +160,8 @@ async function call(
   };
   // The watchlist runs aria's own action code, so the gateway's job follows every tap.
   const answer =
-    "origin" in parsed
-      ? await watchlistAct(api, caller, body, parsed.origin)
+    "sessionKey" in parsed
+      ? await watchlistAct(api, caller, body, refused)
       : "route" in parsed
         ? (await callRoute(api, parsed.route, body, caller)).body
         : await readWhoami(api, caller);
@@ -162,6 +173,25 @@ async function call(
   }
   logScreen(api, "info", "call_answered", { requestId, tool, by });
   respond(true, answer);
+}
+
+/** Why a screen's watchlist call is refused, else the conversation a new job tells in. A
+ * read-only device may list; a change needs `operator.write`, and a new job a conversation
+ * the gateway holds. */
+async function watchlistRefusal(
+  api: PluginAPI,
+  parsed: { body: Record<string, unknown>; sessionKey: string | undefined },
+  scopes: readonly string[],
+): Promise<string | Origin | undefined> {
+  const writes = parsed.body["action"] !== "list";
+  if (writes && !scopes.some((scope) => WRITE_SCOPES.has(scope))) {
+    return "This device can only read the watchlist: pair it with write access to change it.";
+  }
+  if (parsed.sessionKey === undefined) return undefined;
+  return (
+    (await screenOrigin(api, parsed.sessionKey)) ??
+    "sil.call takes `sessionKey`, when sent, as a conversation this gateway holds."
+  );
 }
 
 type ScreenTool = (typeof SHOPPING_TOOLS)[number];
@@ -176,13 +206,10 @@ interface Called {
 
 type ParsedCall =
   | (Called & { route: ScreenTool })
-  | (Called & { origin: Origin | undefined })
+  | (Called & { sessionKey: string | undefined })
   | (Called & { whoami: true });
 
-function parseCall(
-  api: PluginAPI,
-  params: Record<string, unknown>,
-): ParsedCall | { invalid: string } {
+function parseCall(params: Record<string, unknown>): ParsedCall | { invalid: string } {
   const { tool: name, args, requestId, sessionId, sessionKey, by = "app" } = params;
   if (args === null || typeof args !== "object" || Array.isArray(args)) {
     return { invalid: "sil.call takes `args`, the tool's arguments as an object." };
@@ -203,15 +230,9 @@ function parseCall(
       : { invalid: `${WHOAMI_TOOL} takes no arguments.` };
   }
   if (name === WATCHLIST_TOOL) {
-    if (sessionKey === undefined) return { ...called, tool: name, origin: undefined };
-    const origin =
-      typeof sessionKey === "string" ? screenOrigin(api.config, sessionKey) : undefined;
-    return origin === undefined
-      ? {
-          invalid:
-            "sil.call takes `sessionKey`, when sent, as a conversation of this gateway's agents.",
-        }
-      : { ...called, tool: name, origin };
+    return sessionKey === undefined || typeof sessionKey === "string"
+      ? { ...called, tool: name, sessionKey }
+      : { invalid: "sil.call takes `sessionKey`, when sent, as a string." };
   }
   const route = SHOPPING_TOOLS.find((t) => t.name === name && SCREEN_TOOLS.has(t.name));
   if (route === undefined) {
