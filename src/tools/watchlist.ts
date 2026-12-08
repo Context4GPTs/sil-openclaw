@@ -229,7 +229,7 @@ export function registerWatchlist(api: PluginAPI): void {
     id: "sil-watchlist",
     start(ctx) {
       service = ctx;
-      void reconcileWatchlistJobs(api);
+      void reconcileWatchlistJobs(api).then(() => recoverTells(api));
     },
     stop() {
       service = undefined;
@@ -258,6 +258,32 @@ export async function reconcileWatchlistJobs(api: PluginAPI): Promise<void> {
     await reconcile(api);
   } catch (err) {
     logFailure(api, "reconcile", err);
+  }
+}
+
+/** A tell whose turn finished before the gateway stopped is confirmed now, by the step that would
+ * have followed its check, one item at a time. One not over or not ok is the next run's. */
+async function recoverTells(api: PluginAPI): Promise<void> {
+  try {
+    const jobs = await cron().list({ includeDisabled: true });
+    const named = (prefix: string) =>
+      new Map(
+        jobs
+          .filter((job) => job.name.startsWith(prefix))
+          .map((job) => [job.name.slice(prefix.length), job]),
+      );
+    const items = named(ITEM_JOB);
+    for (const [id, turn] of named(TELL_JOB)) {
+      const job = items.get(id);
+      const finished = turn.state?.runningAtMs === undefined && turn.state?.lastRunStatus === "ok";
+      if (job === undefined || !finished) continue;
+      const item = await checkedItem(api, id);
+      if (item === undefined || item.told !== false) continue;
+      api.logger.info("sil_watchlist_tell_recovered", { item_id: id, job_id: turn.id });
+      await settleAfterRun(api, offTurnCaller(api), job, item, turn);
+    }
+  } catch (err) {
+    logFailure(api, "recover", err);
   }
 }
 
