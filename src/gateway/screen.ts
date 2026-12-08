@@ -23,6 +23,7 @@ import { watchlistAct, WATCHLIST_TOOL, type OriginSource } from "../tools/watchl
 
 export const ANSWER_METHOD = "sil.answer";
 export const CALL_METHOD = "sil.call";
+export const SCREEN_METHOD = "sil.screen";
 const WHOAMI_TOOL = "sil_whoami";
 /** What lets a device change the watchlist: the host's write scope, or admin above it. */
 const WRITE_SCOPES: ReadonlySet<string> = new Set(["operator.write", "operator.admin"]);
@@ -43,6 +44,9 @@ const SCREEN_TOOLS: ReadonlySet<ShoppingToolName> = new Set([
   "shopping_user_read",
   "shopping_user_forget",
 ]);
+
+/** Every tool `sil.call` runs: what `sil.screen` lists and the one gate `sil.call` passes. */
+const RUN_HERE: readonly string[] = [...SCREEN_TOOLS, WATCHLIST_TOOL, WHOAMI_TOOL];
 
 /** sil's own cap on a read, from its request file: the door sends a Compare in one read. */
 const PRODUCT_IDS_MAX = productIdsMax();
@@ -80,6 +84,21 @@ export function registerScreenMethods(api: PluginAPI): void {
   api.registerGatewayMethod(
     ANSWER_METHOD,
     ({ params, respond }) => guarded(api, respond, () => answer(api, params, respond)),
+    { scope: "operator.read" },
+  );
+  // What this plugin answers a screen, asked once a connection: a feature exists when its
+  // tool is listed, and a gateway without this method predates the watchlist.
+  api.registerGatewayMethod(
+    SCREEN_METHOD,
+    ({ params, respond }) =>
+      guarded(api, respond, () => {
+        if (Object.keys(params).length > 0) {
+          rejected(api, respond, "invalid_request", "sil.screen takes no params.");
+          return;
+        }
+        logScreen(api, "info", "screen_listed", {});
+        respond(true, { tools: RUN_HERE });
+      }),
     { scope: "operator.read" },
   );
   api.registerGatewayMethod(
@@ -281,18 +300,16 @@ interface Rejected {
   message: string;
 }
 
-const RUN_HERE = [...SCREEN_TOOLS, WATCHLIST_TOOL, WHOAMI_TOOL];
-
 function parseCall(params: Record<string, unknown>): ParsedCall | Rejected {
   const { tool: name, args, requestId, sessionId, sessionKey, by = "app" } = params;
-  const route = SHOPPING_TOOLS.find((t) => t.name === name && SCREEN_TOOLS.has(t.name));
-  if (route === undefined && name !== WATCHLIST_TOOL && name !== WHOAMI_TOOL) {
+  if (typeof name !== "string" || !RUN_HERE.includes(name)) {
     return {
       kind: "rejected",
       status: "unsupported_tool",
       message: `sil.call runs only ${RUN_HERE.join(", ")}.`,
     };
   }
+  const route = SHOPPING_TOOLS.find((t) => t.name === name && SCREEN_TOOLS.has(t.name));
   if (args === null || typeof args !== "object" || Array.isArray(args)) {
     return malformed("sil.call takes `args`, the tool's arguments as an object.");
   }

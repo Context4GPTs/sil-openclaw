@@ -12,6 +12,7 @@ export type ScreenEvent =
   | "call_answered"
   | "call_refused"
   | "invalid"
+  | "screen_listed"
   | "session_lookup_failed"
   | "failed";
 
