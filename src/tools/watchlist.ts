@@ -799,10 +799,9 @@ async function confirmTell(
   const told = await silTold(api, { action: "told", id, ...conversationUrl(job) }, caller);
   if (told.kind === "ok") {
     item.told = true;
-    api.logger.info("sil_watchlist_told", { item_id: id, job_id: tellId });
     // "failed" is the provider's permanent refusal, recorded once by sil: confirmed, nothing owed.
     const level = told.email === "failed" ? "warn" : "info";
-    api.logger[level]("sil_watchlist_email", { item_id: id, email: told.email });
+    api.logger[level]("sil_watchlist_told", { item_id: id, job_id: tellId, email: told.email });
     return false;
   }
   const sils = told.unread !== true;
@@ -814,10 +813,9 @@ async function confirmTell(
   if (sils && told.body.status === "retryable") {
     // The buyer was told here; only the mail waits. The tell job stays, so the next check
     // confirms again: `told` is idempotent on sil.
-    api.logger.warn("sil_watchlist_email", {
+    api.logger.warn("sil_watchlist_told_deferred", {
       item_id: id,
       job_id: tellId,
-      email: "retryable",
       cause: told.body.message,
     });
     return true;
