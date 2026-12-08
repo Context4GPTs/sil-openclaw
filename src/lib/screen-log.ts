@@ -12,6 +12,7 @@ export type ScreenEvent =
   | "call_answered"
   | "call_refused"
   | "invalid"
+  | "session_lookup_failed"
   | "failed";
 
 const MAX_FIELD_CHARS = 128;

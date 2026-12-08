@@ -199,7 +199,21 @@ async function watchlistGate(
     );
   }
   if (parsed.sessionKey === undefined) return { kind: "go" };
-  const origin = await screenOrigin(api, parsed.sessionKey);
+  let origin: Origin | undefined;
+  try {
+    origin = await screenOrigin(api, parsed.sessionKey);
+  } catch (err) {
+    logScreen(api, "error", "session_lookup_failed", {
+      cause: err instanceof Error ? err.message : String(err),
+    });
+    return {
+      kind: "refused",
+      answer: {
+        status: "retryable",
+        message: "The gateway could not read its conversations: try again.",
+      },
+    };
+  }
   return origin === undefined
     ? refusedWith("sil.call takes `sessionKey`, when sent, as a conversation this gateway holds.")
     : { kind: "go", origin };
