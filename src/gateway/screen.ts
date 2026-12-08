@@ -58,8 +58,8 @@ function productIdsMax(): number {
   return ids;
 }
 
-/** sil answers a `studio/` model whole and files it apart from the agent's calls: what the screen reads by
- * itself, or what the buyer's tap asks (`by: "buyer"`). */
+/** sil answers a `studio/` model whole and files it apart from the agent's calls: what the
+ * screen reads by itself, or what the buyer's tap asks (`by: "buyer"`). */
 const SCREEN_MODEL = { app: "studio/app", buyer: "studio/buyer" } as const;
 
 /** sil-api's rules for `sil-tool-call-id` and `sil-session-id`. */
@@ -224,7 +224,8 @@ function watchlistGate(
 
 /**
  * The Studio conversation a new job notifies in: the key `sessions.create` makes,
- * `agent:<agent id>:dashboard:<uuid>`, held in that agent's store. Any other conversation Studio shows cannot take a notification.
+ * `agent:<agent id>:dashboard:<uuid>`, held in that agent's store. Any other conversation
+ * Studio shows cannot take a notification.
  */
 async function screenOrigin(
   api: PluginAPI,
