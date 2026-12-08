@@ -112,7 +112,7 @@ async function guarded(
 function answer(api: PluginAPI, params: Record<string, unknown>, respond: RespondFn): void {
   const callId = params["callId"];
   if (typeof callId !== "string" || callId.length === 0) {
-    invalid(api, respond, "sil.answer takes a non-empty string `callId`.");
+    rejected(api, respond, "invalid_request", "sil.answer takes a non-empty string `callId`.");
     return;
   }
   const principal = signedInPrincipal();
@@ -134,8 +134,8 @@ async function call(
   respond: RespondFn,
 ): Promise<void> {
   const parsed = parseCall(params);
-  if ("invalid" in parsed) {
-    invalid(api, respond, parsed.invalid);
+  if (parsed.kind === "rejected") {
+    rejected(api, respond, parsed.status, parsed.message);
     return;
   }
   const { tool, body, requestId, by } = parsed;
@@ -240,45 +240,63 @@ type ParsedCall = Called &
     | { kind: "whoami" }
   );
 
-function parseCall(params: Record<string, unknown>): ParsedCall | { invalid: string } {
+/** Why a call is not run: a tool this plugin does not run here, or a known tool's params out of
+ * shape. Apart, so a screen tells an older plugin from its own bad request without the words. */
+interface Rejected {
+  kind: "rejected";
+  status: "unsupported_tool" | "invalid_request";
+  message: string;
+}
+
+const RUN_HERE = [...SCREEN_TOOLS, WATCHLIST_TOOL, WHOAMI_TOOL];
+
+function parseCall(params: Record<string, unknown>): ParsedCall | Rejected {
   const { tool: name, args, requestId, sessionId, sessionKey, by = "app" } = params;
+  const route = SHOPPING_TOOLS.find((t) => t.name === name && SCREEN_TOOLS.has(t.name));
+  if (route === undefined && name !== WATCHLIST_TOOL && name !== WHOAMI_TOOL) {
+    return {
+      kind: "rejected",
+      status: "unsupported_tool",
+      message: `sil.call runs only ${RUN_HERE.join(", ")}.`,
+    };
+  }
   if (args === null || typeof args !== "object" || Array.isArray(args)) {
-    return { invalid: "sil.call takes `args`, the tool's arguments as an object." };
+    return malformed("sil.call takes `args`, the tool's arguments as an object.");
   }
   if (typeof requestId !== "string" || !REQUEST_ID.test(requestId)) {
-    return { invalid: "sil.call takes `requestId`, 1–256 printable characters, no spaces." };
+    return malformed("sil.call takes `requestId`, 1–256 printable characters, no spaces.");
   }
   if (sessionId !== undefined && (typeof sessionId !== "string" || !SESSION_ID.test(sessionId))) {
-    return { invalid: "sil.call takes `sessionId`, when sent, as a UUID." };
+    return malformed("sil.call takes `sessionId`, when sent, as a UUID.");
   }
-  if (by !== "app" && by !== "buyer") return { invalid: "sil.call takes `by`, when sent, as app or buyer." };
+  if (by !== "app" && by !== "buyer") {
+    return malformed("sil.call takes `by`, when sent, as app or buyer.");
+  }
   const body = args as Record<string, unknown>;
   const called = { body, requestId, sessionId, by: by as keyof typeof SCREEN_MODEL };
   // The buyer's addresses, for a screen's address choice; read-only, as the agent reads it.
   if (name === WHOAMI_TOOL) {
     return Object.keys(body).length === 0
       ? { ...called, tool: name, kind: "whoami" }
-      : { invalid: `${WHOAMI_TOOL} takes no arguments.` };
+      : malformed(`${WHOAMI_TOOL} takes no arguments.`);
   }
-  if (name === WATCHLIST_TOOL) {
-    return sessionKey === undefined || typeof sessionKey === "string"
-      ? { ...called, tool: name, kind: "watchlist", sessionKey }
-      : { invalid: "sil.call takes `sessionKey`, when sent, as a string." };
-  }
-  const route = SHOPPING_TOOLS.find((t) => t.name === name && SCREEN_TOOLS.has(t.name));
   if (route === undefined) {
-    return {
-      invalid: `sil.call runs only ${[...SCREEN_TOOLS, WATCHLIST_TOOL, WHOAMI_TOOL].join(", ")}.`,
-    };
+    return sessionKey === undefined || typeof sessionKey === "string"
+      ? { ...called, tool: WATCHLIST_TOOL, kind: "watchlist", sessionKey }
+      : malformed("sil.call takes `sessionKey`, when sent, as a string.");
   }
   // A tap erases the rows it names; everything goes only on the buyer's word to the agent.
   if (route.name === "shopping_user_forget" && !namesRowsOnly(body)) {
-    return { invalid: "shopping_user_forget from a screen takes `ids` only." };
+    return malformed("shopping_user_forget from a screen takes `ids` only.");
   }
   if (route.name === "shopping_product_get" && !productIds(body)) {
-    return { invalid: `shopping_product_get takes \`ids\`, 1–${PRODUCT_IDS_MAX} strings.` };
+    return malformed(`shopping_product_get takes \`ids\`, 1–${PRODUCT_IDS_MAX} strings.`);
   }
   return { ...called, tool: route.name, kind: "route", route };
+}
+
+function malformed(message: string): Rejected {
+  return { kind: "rejected", status: "invalid_request", message };
 }
 
 function namesRowsOnly(args: Record<string, unknown>): boolean {
@@ -293,7 +311,12 @@ function productIds(args: Record<string, unknown>): boolean {
     && ids.every((id) => typeof id === "string" && id.length > 0);
 }
 
-function invalid(api: PluginAPI, respond: RespondFn, message: string): void {
-  logScreen(api, "info", "invalid", { message });
-  respond(true, { status: "invalid_request", message });
+function rejected(
+  api: PluginAPI,
+  respond: RespondFn,
+  status: Rejected["status"],
+  message: string,
+): void {
+  logScreen(api, "info", "invalid", { status, message });
+  respond(true, { status, message });
 }
