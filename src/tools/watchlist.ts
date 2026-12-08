@@ -172,8 +172,8 @@ type Written = {
 );
 
 interface Notifications {
-  /** `last_failure`: the provider's last permanent refusal, kept until email goes again. */
-  /** `verified`: email goes only to a verified address. */
+  /** Email goes only to a `verified` address; `last_failure` is the provider's last permanent
+   * refusal, kept until email goes again. */
   email: {
     to: string;
     on: boolean;
@@ -870,6 +870,7 @@ async function confirmTell(
     return {};
   }
   const told = await silTold(api, { action: "told", id, ...conversationUrl(job) }, caller);
+  // A description edited by hand reads as no deferrals: the backoff starts over, nothing fails.
   const deferrals = Number(DEFERRED.exec(ran?.description ?? "")?.[1] ?? 0);
   if (told.kind === "ok") {
     // "failed" is the provider's permanent refusal, recorded once by sil: confirmed, nothing owed.
@@ -907,8 +908,8 @@ async function confirmTell(
   return {};
 }
 
-/** Runs the item's check again after `waitMs`; a scheduler that fails leaves it to the job's own
- * cadence. */
+/** Asks for the item's check again after `waitMs`, unless a re-check already waits; a request
+ * that fails is logged, and the confirm waits for the item job's own next run. */
 function checkAgainLater(api: PluginAPI, jobId: string, id: string, waitMs: number): void {
   if (rechecks.has(id)) {
     api.logger.info("sil_watchlist_recheck_skipped", { item_id: id, job_id: jobId });
@@ -1010,7 +1011,7 @@ async function scheduleTell(
 }
 
 /** Asks the scheduler to run a job now. Answers how it went, for the log; a request that throws
- * is logged, and the job runs on its due `at` all the same. */
+ * is logged, and the job runs on its own schedule. */
 async function requestRun(
   api: PluginAPI,
   scheduler: CronService,
