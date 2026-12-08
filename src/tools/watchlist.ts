@@ -801,8 +801,9 @@ async function settleAfterRun(
       await locked(item.id, () => sync(api, now));
       announce(api, item.id);
     }
+    // Not awaited: the step, and a recovery waiting on it, end with the confirm.
     if (confirmed.retryMs !== undefined) {
-      await checkAgainLater(api, job.id, item.id, confirmed.retryMs);
+      void checkAgainLater(api, job.id, item.id, confirmed.retryMs);
     }
   } catch (err) {
     logFailure(api, "settle", err, item.id);
@@ -891,8 +892,12 @@ async function checkAgainLater(
   waitMs: number,
 ): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, waitMs));
-  const run = await requestRun(api, cron(), jobId, id);
-  api.logger.info("sil_watchlist_check_requested", { item_id: id, job_id: jobId, run });
+  try {
+    const run = await requestRun(api, cron(), jobId, id);
+    api.logger.info("sil_watchlist_check_requested", { item_id: id, job_id: jobId, run });
+  } catch (err) {
+    logFailure(api, "check_again", err, id);
+  }
 }
 
 /** Where the buyer reads the tell in Studio, `#c/<key>` as Studio routes it: only for a Studio
