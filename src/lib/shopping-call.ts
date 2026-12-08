@@ -115,6 +115,10 @@ function mapOutcome(api: PluginAPI, call: ShoppingCall, outcome: ShoppingOutcome
       return refused(forbiddenResult(api, call.name, outcome.reason));
     case "retryable":
       api.logger.info(`${call.name}_retryable`, outcome.source ? { source: outcome.source } : {});
+      // sil's own words when it named the retry: they say what to do first.
+      if (outcome.message !== undefined) {
+        return refused({ status: "retryable", message: outcome.message });
+      }
       return refused(transient(call.name, outcome.source, outcome.detail));
     case "unauthorized":
       // Structurally unreachable past the 401 choreography, kept exhaustive so a
