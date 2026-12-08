@@ -472,10 +472,13 @@ async function add(
   if (from.kind === "refused") return { answer: from.answer };
   const added = await silItem(api, body, caller);
   if (added.kind === "refused") return { answer: added.body };
-  const { item } = added;
+  const { item, notifications } = added;
   try {
     const kept = { ...item, every: await syncJob(api, item, every, from.origin) };
-    return { answer: { status: "ok", item: kept }, changed: item.id };
+    return {
+      answer: { status: "ok", item: kept, ...withNotifications(notifications) },
+      changed: item.id,
+    };
   } catch (err) {
     logFailure(api, "add", err, item.id);
     const undone = await silWrite(api, { action: "remove", id: item.id }, caller);
@@ -528,10 +531,13 @@ async function change(
   }
   const changed = forSil ? await silItem(api, body, caller) : await readItem(api, caller, id);
   if (changed.kind === "refused") return { answer: changed.body };
-  const { item } = changed;
+  const { item, notifications } = changed;
   try {
     const kept = { ...item, every: await syncJob(api, item, every, made) };
-    return { answer: { status: "ok", item: kept }, ...(forSil ? { changed: id } : {}) };
+    return {
+      answer: { status: "ok", item: kept, ...withNotifications(notifications) },
+      ...(forSil ? { changed: id } : {}),
+    };
   } catch (err) {
     logFailure(api, "change", err, id);
     return {
@@ -617,10 +623,15 @@ async function readItem(api: PluginAPI, caller: Caller, id: string): Promise<Ite
           `Item \`${id}\` is not on the buyer's watchlist: list it for its items' ids.`,
         ),
       }
-    : { kind: "ok", item };
+    : { kind: "ok", item, notifications: read.body.notifications };
 }
 
-type ItemAnswer = { kind: "ok"; item: Item } | Refused;
+/** The item, and how the buyer is notified when sil said so: aria says it back on an add. */
+type ItemAnswer = { kind: "ok"; item: Item; notifications?: Notifications } | Refused;
+
+function withNotifications(notifications?: Notifications): { notifications?: Notifications } {
+  return notifications === undefined ? {} : { notifications };
+}
 
 /** An add or change: sil's write must answer the item it wrote. */
 async function silItem(
@@ -632,7 +643,7 @@ async function silItem(
   if (written.kind === "refused") return written;
   return written.body.item === undefined
     ? { kind: "refused", body: unread(api, WRITE, "an add or change answered no item") }
-    : { kind: "ok", item: written.body.item };
+    : { kind: "ok", item: written.body.item, ...withNotifications(written.body.notifications) };
 }
 
 /** A tell confirmed: sil's write must answer whether it emailed the buyer. */
