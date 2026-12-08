@@ -147,14 +147,12 @@ export type OriginSource = () => Promise<
 >;
 
 /** sil's write answer: the item added or changed, the id taken off, whether a confirmed tell
- * was emailed, or how the buyer is notified. */
+ * was emailed, or how the buyer is notified; an answer naming an item says that too. */
 type Written = {
   status: "ok";
-  item?: Item;
   removed?: string;
   email?: "sent" | "off" | "already" | "failed";
-  notifications?: Notifications;
-};
+} & ({ item: Item; notifications: Notifications } | { item?: never; notifications?: Notifications });
 
 interface Notifications {
   /** `last_failure`: the provider's last permanent refusal, kept until email goes again. */
@@ -475,10 +473,7 @@ async function add(
   const { item, notifications } = added;
   try {
     const kept = { ...item, every: await syncJob(api, item, every, from.origin) };
-    return {
-      answer: { status: "ok", item: kept, ...withNotifications(notifications) },
-      changed: item.id,
-    };
+    return { answer: { status: "ok", item: kept, notifications }, changed: item.id };
   } catch (err) {
     logFailure(api, "add", err, item.id);
     const undone = await silWrite(api, { action: "remove", id: item.id }, caller);
@@ -535,7 +530,7 @@ async function change(
   try {
     const kept = { ...item, every: await syncJob(api, item, every, made) };
     return {
-      answer: { status: "ok", item: kept, ...withNotifications(notifications) },
+      answer: { status: "ok", item: kept, notifications },
       ...(forSil ? { changed: id } : {}),
     };
   } catch (err) {
@@ -626,12 +621,8 @@ async function readItem(api: PluginAPI, caller: Caller, id: string): Promise<Ite
     : { kind: "ok", item, notifications: read.body.notifications };
 }
 
-/** The item, and how the buyer is notified when sil said so: aria says it back on an add. */
-type ItemAnswer = { kind: "ok"; item: Item; notifications?: Notifications } | Refused;
-
-function withNotifications(notifications?: Notifications): { notifications?: Notifications } {
-  return notifications === undefined ? {} : { notifications };
-}
+/** The item, and how the buyer is notified: aria says it back on an add. */
+type ItemAnswer = { kind: "ok"; item: Item; notifications: Notifications } | Refused;
 
 /** An add or change: sil's write must answer the item it wrote. */
 async function silItem(
@@ -643,7 +634,7 @@ async function silItem(
   if (written.kind === "refused") return written;
   return written.body.item === undefined
     ? { kind: "refused", body: unread(api, WRITE, "an add or change answered no item") }
-    : { kind: "ok", item: written.body.item, ...withNotifications(written.body.notifications) };
+    : { kind: "ok", item: written.body.item, notifications: written.body.notifications };
 }
 
 /** A tell confirmed: sil's write must answer whether it emailed the buyer. */

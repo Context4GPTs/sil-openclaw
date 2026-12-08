@@ -365,5 +365,10 @@
       "description": "How the buyer hears of an item found or ended besides your word: by email, unless off."
     }
   },
-  "additionalProperties": false
+  "additionalProperties": false,
+  "dependentRequired": {
+    "item": [
+      "notifications"
+    ]
+  }
 }
