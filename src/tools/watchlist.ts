@@ -410,7 +410,7 @@ export async function watchlistAct(
   }
   try {
     const { answer, changed } = await acted(api, caller, { action, ...rest }, every, origin);
-    if (changed !== undefined) announce(api, changed);
+    if (changed !== undefined) announce(api, changed === WHOLE ? undefined : changed);
     return answer;
   } catch (err) {
     // sil's calls answer refusals, never throw: what throws here is the gateway's scheduler.
@@ -436,7 +436,7 @@ async function acted(
     case "list":
       return { answer: await list(api, caller) };
     case "notify":
-      return { answer: await notify(api, caller, body) };
+      return await notify(api, caller, body);
     default:
       return {
         answer: refusal(
@@ -447,11 +447,14 @@ async function acted(
   }
 }
 
-/** An action's answer, and the item it changed, to announce. */
+/** An action's answer, and what it changed, to announce: an item's id, or the watchlist as a
+ * whole. */
 interface Acted {
   answer: Answer;
-  changed?: string;
+  changed?: string | typeof WHOLE;
 }
+
+const WHOLE = Symbol("watchlist");
 
 async function add(
   api: PluginAPI,
@@ -589,14 +592,14 @@ async function notify(
   api: PluginAPI,
   caller: Caller,
   body: Record<string, unknown>,
-): Promise<Answer> {
+): Promise<Acted> {
   const written = await silWrite(api, body, caller);
-  if (written.kind === "refused") return written.body;
+  if (written.kind === "refused") return { answer: written.body };
   if (written.body.notifications === undefined) {
-    return unread(api, WRITE, "a notify answered no notifications");
+    return { answer: unread(api, WRITE, "a notify answered no notifications") };
   }
   api.logger.info("sil_watchlist_notify_set", { email: written.body.notifications.email.on });
-  return written.body;
+  return { answer: written.body, changed: WHOLE };
 }
 
 /** A change that sends sil nothing still answers the item as it stands. */
@@ -955,11 +958,12 @@ async function removeJob(api: PluginAPI, job: CronJob, id: string, by: string): 
   return true;
 }
 
-/** Tells every paired screen that an item changed, so it reads the watchlist again; the id
- * alone, as the host prefers invalidations to records. */
-function announce(api: PluginAPI, id: string): void {
+/** Tells every paired screen that the watchlist changed, so it reads it again: the item's id
+ * alone, or `{}` for the watchlist as a whole, as the host prefers invalidations to records. */
+function announce(api: PluginAPI, id?: string): void {
   try {
-    service?.gatewayEvents?.emit(WATCHLIST_EVENT, { item_id: id }, { scope: "operator.read" });
+    const payload = id === undefined ? {} : { item_id: id };
+    service?.gatewayEvents?.emit(WATCHLIST_EVENT, payload, { scope: "operator.read" });
   } catch (err) {
     logFailure(api, "announce", err, id);
   }
