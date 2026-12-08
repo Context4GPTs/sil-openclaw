@@ -837,14 +837,32 @@ async function checkAgainLater(api: PluginAPI, jobId: string, id: string): Promi
 }
 
 /** Where the buyer reads the tell in Studio, `#c/<key>` as Studio routes it: only for a Studio
- * conversation, as any other key may name a chat handle, and only with an https `studio_url`,
- * the one sil takes. */
+ * conversation, as any other key may name a chat handle, and only as sil takes it: https, within
+ * its length. */
 function conversationUrl(job: CronJob): { conversation_url?: string } {
   const studio = getStudioUrl();
   const key = job.sessionKey;
-  return studio?.startsWith("https:") !== true || key === undefined || !DASHBOARD_KEY.test(key)
-    ? {}
-    : { conversation_url: `${studio}/#c/${key}` };
+  if (studio?.startsWith("https:") !== true || key === undefined || !DASHBOARD_KEY.test(key)) {
+    return {};
+  }
+  const url = `${studio}/#c/${key}`;
+  return url.length > CONVERSATION_URL_MAX ? {} : { conversation_url: url };
+}
+
+/** sil's cap on a told's `conversation_url`, from its request file. */
+const CONVERSATION_URL_MAX = conversationUrlMax();
+
+function conversationUrlMax(): number {
+  const arms = artifact("watchlist-write-request")["anyOf"];
+  const told = (Array.isArray(arms) ? (arms as Arm[]) : []).find(
+    (arm) => arm.properties.action.const === "told",
+  );
+  const max = (told?.properties["conversation_url"] as { maxLength?: unknown } | undefined)
+    ?.maxLength;
+  if (typeof max !== "number") {
+    throw new Error("shopping-watchlist-write-request: told names no conversation_url.maxLength");
+  }
+  return max;
 }
 
 /** The item's tell job: the one there unless its turn failed or was skipped, else a new one. */
