@@ -146,12 +146,19 @@ export type OriginSource = () => Promise<
   { kind: "origin"; origin: Origin } | { kind: "refused"; answer: RefusalBody }
 >;
 
-/** sil's write answer: the item added or changed, or the id taken off. */
+/** sil's write answer: the item added or changed, the id taken off, whether a confirmed tell
+ * was emailed, or how the buyer is notified. */
 type Written = {
   status: "ok";
   item?: Item;
   removed?: string;
+  email?: "sent" | "off" | "already";
+  notifications?: Notifications;
 };
+
+interface Notifications {
+  email: { to: string; on: boolean };
+}
 
 type Listed = {
   status: "ok";
@@ -162,7 +169,8 @@ type Listed = {
 
 /** What a watchlist action answers: sil's body, as the schema reads it, or a refusal. */
 export type Answer = Written | Listed | RefusalBody;
-type Sil<T> = { kind: "ok"; body: T } | { kind: "refused"; body: RefusalBody };
+type Refused = { kind: "refused"; body: RefusalBody };
+type Sil<T> = { kind: "ok"; body: T } | Refused;
 
 /** What `Checked` promises past the schema file, which states each field alone: the fields a
  * state carries together. An answer that holds without an offer fails here, unread. */
@@ -586,7 +594,7 @@ async function readItem(api: PluginAPI, caller: Caller, id: string): Promise<Ite
     : { kind: "ok", item };
 }
 
-type ItemAnswer = { kind: "ok"; item: Item } | { kind: "refused"; body: RefusalBody };
+type ItemAnswer = { kind: "ok"; item: Item } | Refused;
 
 /** An add or change: sil's write must answer the item it wrote. */
 async function silItem(
@@ -599,6 +607,19 @@ async function silItem(
   return written.body.item === undefined
     ? { kind: "refused", body: unread(api, WRITE, "an add or change answered no item") }
     : { kind: "ok", item: written.body.item };
+}
+
+/** A tell confirmed: sil's write must answer whether it emailed the buyer. */
+async function silTold(
+  api: PluginAPI,
+  body: Record<string, unknown>,
+  caller: Caller,
+): Promise<{ kind: "ok"; email: NonNullable<Written["email"]> } | Refused> {
+  const written = await silWrite(api, body, caller);
+  if (written.kind === "refused") return written;
+  return written.body.email === undefined
+    ? { kind: "refused", body: unread(api, WRITE, "a told answered no email") }
+    : { kind: "ok", email: written.body.email };
 }
 
 const silWrite = (api: PluginAPI, body: Record<string, unknown>, caller: Caller) =>
@@ -720,11 +741,16 @@ async function tell(
     api.logger.info("sil_watchlist_tell_pending", { item_id: id, job_id: turn.id, status });
     return false;
   }
-  const told = await silWrite(api, { action: "told", id, ...conversationUrl(job) }, caller);
+  const told = await silTold(api, { action: "told", id, ...conversationUrl(job) }, caller);
   if (told.kind === "refused") {
-    throw new Error(`${CHECK_TOOL}: item ${id} tell unconfirmed: ${told.body.status}`);
+    const { status } = told.body;
+    api.logger.warn("sil_watchlist_told_refused", { item_id: id, job_id: turn.id, status });
+    // Fails the run, so the next one confirms again: `told` is idempotent, and a mail the
+    // provider failed (retryable) is sent by that confirm.
+    throw new Error(`${CHECK_TOOL}: item ${id} tell unconfirmed: ${status}`);
   }
   api.logger.info("sil_watchlist_told", { item_id: id, job_id: turn.id });
+  api.logger.info("sil_watchlist_email", { item_id: id, email: told.email });
   return true;
 }
 
