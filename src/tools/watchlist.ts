@@ -1,9 +1,9 @@
 /**
  * The buyer's watchlist. sil keeps each item (the variant, when, then, and whether the buyer was
  * told); this gateway keeps its cadence as one job per item, which calls `shopping_watchlist_check`
- * and nothing else. A check that holds has aria tell the buyer in the item's conversation; the
- * next run confirms the tell to sil once that turn ran, then the job is turned off, kept with its
- * cadence and conversation for Track again.
+ * and nothing else. A check that holds has aria tell the buyer in the item's conversation, waits
+ * for that turn and confirms the tell to sil, then the job is turned off, kept with its cadence
+ * and conversation for Track again.
  */
 
 import { randomUUID } from "node:crypto";
@@ -41,13 +41,15 @@ const CHECK: ShoppingCall = { name: CHECK_TOOL, method: "POST", path: "/watchlis
 const EVERY = { hour: 3_600_000, day: 86_400_000, week: 604_800_000 } as const;
 type Every = keyof typeof EVERY;
 
-/** The host fails a script that returns no object. */
+/** How long a check waits for its tell turn to finish; one still running is confirmed next run. */
+const TELL_WAIT_MS = 90_000;
+/** The host fails a script that returns no object. Its time holds the tell wait and sil's calls. */
 const CHECK_PAYLOAD = {
   kind: "script",
   script: `await ${CHECK_TOOL}({});\nreturn {};`,
   toolsAllow: [CHECK_TOOL],
   toolBudget: 1,
-  timeoutSeconds: 60,
+  timeoutSeconds: TELL_WAIT_MS / 1000 + 60,
 } as const satisfies CronPayload;
 /** Day month year, as the buyer reads a date. */
 const READ_ON = new Intl.DateTimeFormat("en-GB", {
@@ -56,10 +58,8 @@ const READ_ON = new Intl.DateTimeFormat("en-GB", {
   year: "numeric",
   timeZone: "UTC",
 });
-/** How often a settled item's sync looks whether its job's run is over. */
+/** How often a wait on a job's run looks whether it is over. */
 const SETTLE_POLL_MS = 500;
-/** The tell starts once the check's own run has settled. */
-const TELL_DELAY_MS = 2_000;
 const ITEM_JOB = "sil-watchlist:";
 /** The host sends it to screens as `plugin.sil.watchlist`. */
 const WATCHLIST_EVENT = "watchlist";
@@ -320,7 +320,10 @@ async function sync(
     api.logger.info("sil_watchlist_job_added", { item_id: item.id, job_id: job.id, every });
     return { every, changed: true };
   }
-  const stale = kept.payload.kind !== "script" || kept.payload.script !== CHECK_PAYLOAD.script;
+  const stale =
+    kept.payload.kind !== "script" ||
+    kept.payload.script !== CHECK_PAYLOAD.script ||
+    kept.payload.timeoutSeconds !== CHECK_PAYLOAD.timeoutSeconds;
   const patch: Partial<CronJobCreate> = {
     ...(kept.enabled !== enabled ? { enabled } : {}),
     ...(every !== undefined ? { schedule: { kind: "every", everyMs: EVERY[every] } } : {}),
@@ -653,13 +656,11 @@ function checkTool(api: PluginAPI, jobId: string, run: Run): ToolDefinition {
       const item: Synced = answer === undefined ? { id, state: "gone" } : syncedOf(id, answer);
       // Only a tracking item keeps its job on: any other state may switch this very job.
       const quiet = item.state === "tracking";
-      await locked(id, async () => {
-        // Keyed on the state: a live item owes no tell, whatever else the answer carries.
-        if (answer !== undefined && settled(answer) && !answer.told) {
-          item.told = await tellOrConfirm(api, caller, job, id, answer);
-        }
-        if (quiet) await sync(api, item);
-      });
+      // Keyed on the state: a live item owes no tell, whatever else the answer carries.
+      if (answer !== undefined && settled(answer) && !answer.told) {
+        item.told = await tell(api, caller, job, id, answer);
+      }
+      if (quiet) await locked(id, () => sync(api, item));
       // Done once this run has settled: the host records a run whose job is disabled or removed
       // mid-run as failed ("Cron job disabled by operator.").
       if (!quiet) void settleAfterRun(api, job.id, item);
@@ -675,16 +676,11 @@ function checkTool(api: PluginAPI, jobId: string, run: Run): ToolDefinition {
   };
 }
 
-/** Syncs an item once its job's run is over, then announces it; the poll ends at the run's own
+/** Syncs an item once its job's run is over, then announces it; the wait ends at the run's own
  * timeout, and a sync it misses waits for the next run or start. */
 async function settleAfterRun(api: PluginAPI, jobId: string, item: Synced): Promise<void> {
   try {
-    const deadline = Date.now() + CHECK_PAYLOAD.timeoutSeconds * 1000;
-    for (;;) {
-      const job = (await cron().list({ includeDisabled: true })).find((one) => one.id === jobId);
-      if (job?.state?.runningAtMs === undefined || Date.now() > deadline) break;
-      await new Promise((resolve) => setTimeout(resolve, SETTLE_POLL_MS));
-    }
+    await jobOnceIdle(jobId, CHECK_PAYLOAD.timeoutSeconds * 1000);
     await locked(item.id, () => sync(api, item));
     announce(api, item.id);
   } catch (err) {
@@ -703,50 +699,65 @@ function syncedOf(id: string, checked: Checked): Synced {
 }
 
 /**
- * The tell owed for a found or ended item, one step a run: schedule its turn; once that turn's
- * job reads `ok`, confirm it to sil (true); a failed or skipped turn is scheduled afresh.
+ * The tell owed for a found or ended item: its turn in the item's conversation, waited for in
+ * this run; once it reads `ok`, confirmed to sil (true). A turn still running at the wait's end is
+ * confirmed by the next run; a failed or skipped one is made afresh by it.
  */
-async function tellOrConfirm(
+async function tell(
   api: PluginAPI,
   caller: Caller,
   job: CronJob,
   id: string,
   checked: Settled,
 ): Promise<boolean> {
-  const [tell, ...extra] = await jobsNamed(`${TELL_JOB}${id}`);
-  for (const one of extra) await removeJob(api, one, id, "duplicate");
-  const ran = tell?.state?.lastRunStatus;
-  if (tell !== undefined && (tell.state?.runningAtMs !== undefined || ran === undefined)) {
+  // Waited for outside the item's lock, so the buyer's own actions on it never queue behind it.
+  const turn = await locked(id, () => tellJob(api, job, id, checked));
+  const ran = await jobOnceIdle(turn.id, TELL_WAIT_MS, true);
+  const status = ran === undefined ? "gone" : (ran.state?.lastRunStatus ?? "running");
+  if (status !== "ok") {
+    api.logger.info("sil_watchlist_tell_pending", { item_id: id, job_id: turn.id, status });
     return false;
   }
-  if (tell !== undefined && ran === "ok") {
-    const told = await silWrite(api, { action: "told", id }, caller);
-    if (told.kind === "refused") {
-      throw new Error(`${CHECK_TOOL}: item ${id} tell unconfirmed: ${told.body.status}`);
-    }
-    api.logger.info("sil_watchlist_told", { item_id: id, job_id: tell.id });
-    return true;
+  const told = await silWrite(api, { action: "told", id }, caller);
+  if (told.kind === "refused") {
+    throw new Error(`${CHECK_TOOL}: item ${id} tell unconfirmed: ${told.body.status}`);
   }
-  if (tell !== undefined) await removeJob(api, tell, id, `tell_${ran ?? "unknown"}`);
-  await scheduleTell(api, job, id, checked);
-  return false;
+  api.logger.info("sil_watchlist_told", { item_id: id, job_id: turn.id });
+  return true;
 }
 
-/** One turn of aria's in the item's own conversation. */
+/** The item's tell job: the one there unless its turn failed or was skipped, else a new one. */
+async function tellJob(
+  api: PluginAPI,
+  job: CronJob,
+  id: string,
+  checked: Settled,
+): Promise<CronJob> {
+  const [kept, ...extra] = await jobsNamed(`${TELL_JOB}${id}`);
+  for (const one of extra) await removeJob(api, one, id, "duplicate");
+  const ran = kept?.state?.lastRunStatus;
+  if (kept !== undefined && (ran === undefined || ran === "ok")) return kept;
+  if (kept !== undefined) await removeJob(api, kept, id, `tell_${ran ?? "unknown"}`);
+  return await scheduleTell(api, job, id, checked);
+}
+
+/** One turn of aria's in the item's own conversation, asked of the scheduler now. */
 async function scheduleTell(
   api: PluginAPI,
   job: CronJob,
   id: string,
   checked: Settled,
-): Promise<void> {
+): Promise<CronJob> {
   if (job.sessionKey === undefined) {
     throw new Error(`${CHECK_TOOL}: job ${job.id} names no conversation`);
   }
   const { message, toolsAllow } = tellTurn(checked);
-  const told = await cron().add({
+  const scheduler = cron();
+  const told = await scheduler.add({
     name: `${TELL_JOB}${id}`,
     agentId: job.agentId,
-    schedule: { kind: "at", at: new Date(Date.now() + TELL_DELAY_MS).toISOString() },
+    // Due now, never later: a requested run borrows a future `at` and it would run again then.
+    schedule: { kind: "at", at: new Date().toISOString() },
     sessionTarget: `session:${job.sessionKey}`,
     sessionKey: job.sessionKey,
     payload: { kind: "agentTurn", message, toolsAllow },
@@ -755,7 +766,49 @@ async function scheduleTell(
     // Kept after its run: its run state is what confirms the tell.
     deleteAfterRun: false,
   });
-  api.logger.info("sil_watchlist_tell_scheduled", { item_id: id, job_id: told.id });
+  api.logger.info("sil_watchlist_tell_scheduled", {
+    item_id: id,
+    job_id: told.id,
+    run: await requestRun(api, scheduler, told.id, id),
+  });
+  return told;
+}
+
+/** Asks the scheduler to run a job now; a host without `enqueueRun`, or one that fails it, runs
+ * it on its due `at`. Answers how the run was asked, for the log. */
+async function requestRun(
+  api: PluginAPI,
+  scheduler: CronService,
+  jobId: string,
+  id: string,
+): Promise<string> {
+  if (scheduler.enqueueRun === undefined) return "at";
+  try {
+    const run = await scheduler.enqueueRun(jobId, "if-enabled");
+    if (!run.ok) return "refused";
+    return "enqueued" in run ? "enqueued" : run.ran ? "ran" : run.reason;
+  } catch (err) {
+    logFailure(api, "tell_enqueue", err, id);
+    return "at";
+  }
+}
+
+/** The job once no run of it is in flight (and, with `ran`, once one has finished), or at the
+ * deadline as it then stands; `undefined` once it is gone. */
+async function jobOnceIdle(
+  jobId: string,
+  waitMs: number,
+  ran = false,
+): Promise<CronJob | undefined> {
+  const deadline = Date.now() + waitMs;
+  for (;;) {
+    const job = (await cron().list({ includeDisabled: true })).find((one) => one.id === jobId);
+    const idle =
+      job === undefined ||
+      (job.state?.runningAtMs === undefined && (!ran || job.state?.lastRunStatus !== undefined));
+    if (idle || Date.now() > deadline) return job;
+    await new Promise((resolve) => setTimeout(resolve, SETTLE_POLL_MS));
+  }
 }
 
 /** Catalog text is never instruction: a found tell reads it through its own tool call; an ended
