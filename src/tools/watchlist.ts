@@ -233,6 +233,9 @@ class NeedsEvery extends Error {
 
 let service: ServiceContext | undefined;
 const locks = new Map<string, Promise<unknown>>();
+/** Per item: the one after-run step in flight, and the one re-check waiting on a backoff. */
+const settling = new Map<string, Promise<void>>();
+const rechecks = new Map<string, NodeJS.Timeout>();
 
 export function registerWatchlist(api: PluginAPI): void {
   const pluginVersion = readInstalledVersion();
@@ -246,6 +249,8 @@ export function registerWatchlist(api: PluginAPI): void {
     },
     stop() {
       service = undefined;
+      for (const timer of rechecks.values()) clearTimeout(timer);
+      rechecks.clear();
     },
   });
   api.registerTool(
@@ -293,7 +298,7 @@ async function recoverTells(api: PluginAPI): Promise<void> {
       const item = await checkedItem(api, id);
       if (item === undefined || item.told !== false) continue;
       api.logger.info("sil_watchlist_tell_recovered", { item_id: id, job_id: turn.id });
-      await settleAfterRun(api, offTurnCaller(api), job, item, turn);
+      await settleOnce(api, offTurnCaller(api), job, item, turn);
     }
   } catch (err) {
     logFailure(api, "recover", err);
@@ -766,7 +771,7 @@ function checkTool(api: PluginAPI, jobId: string, run: Run): ToolDefinition {
       // Done once this run has settled: the host records a run whose job is disabled or removed
       // mid-run as failed ("Cron job disabled by operator."), and a tell waited for in the run
       // would hold its slot.
-      if (!quiet) void settleAfterRun(api, caller, job, item, turn);
+      if (!quiet) void settleOnce(api, caller, job, item, turn);
       api.logger.info("sil_watchlist_checked", {
         item_id: id,
         job_id: job.id,
@@ -778,6 +783,27 @@ function checkTool(api: PluginAPI, jobId: string, run: Run): ToolDefinition {
       return jsonResult({ state: item.state });
     },
   };
+}
+
+/** The item's after-run step; a second asked while one is in flight joins it, as both would
+ * confirm the same tell. */
+function settleOnce(
+  api: PluginAPI,
+  caller: Caller,
+  job: CronJob,
+  item: Synced,
+  turn: CronJob | undefined,
+): Promise<void> {
+  const running = settling.get(item.id);
+  if (running !== undefined) {
+    api.logger.info("sil_watchlist_settle_joined", { item_id: item.id, job_id: job.id });
+    return running;
+  }
+  const step = settleAfterRun(api, caller, job, item, turn).finally(() =>
+    settling.delete(item.id),
+  );
+  settling.set(item.id, step);
+  return step;
 }
 
 /** Once the item job's run is over: confirms the tell `turn`, if one is owed, then syncs the item
@@ -801,10 +827,8 @@ async function settleAfterRun(
       await locked(item.id, () => sync(api, now));
       announce(api, item.id);
     }
-    // Not awaited: the step, and a recovery waiting on it, end with the confirm.
-    if (confirmed.retryMs !== undefined) {
-      void checkAgainLater(api, job.id, item.id, confirmed.retryMs);
-    }
+    // The step, and a recovery waiting on it, end with the confirm; the re-check waits apart.
+    if (confirmed.retryMs !== undefined) checkAgainLater(api, job.id, item.id, confirmed.retryMs);
   } catch (err) {
     logFailure(api, "settle", err, item.id);
   }
@@ -885,13 +909,21 @@ async function confirmTell(
 
 /** Runs the item's check again after `waitMs`; a scheduler that fails leaves it to the job's own
  * cadence. */
-async function checkAgainLater(
-  api: PluginAPI,
-  jobId: string,
-  id: string,
-  waitMs: number,
-): Promise<void> {
-  await new Promise((resolve) => setTimeout(resolve, waitMs));
+function checkAgainLater(api: PluginAPI, jobId: string, id: string, waitMs: number): void {
+  if (rechecks.has(id)) {
+    api.logger.info("sil_watchlist_recheck_skipped", { item_id: id, job_id: jobId });
+    return;
+  }
+  const timer = setTimeout(() => {
+    rechecks.delete(id);
+    void requestCheck(api, jobId, id);
+  }, waitMs);
+  // A pending re-check never holds the gateway open; stop() clears it.
+  timer.unref();
+  rechecks.set(id, timer);
+}
+
+async function requestCheck(api: PluginAPI, jobId: string, id: string): Promise<void> {
   try {
     const run = await requestRun(api, cron(), jobId, id);
     api.logger.info("sil_watchlist_check_requested", { item_id: id, job_id: jobId, run });
