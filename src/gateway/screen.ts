@@ -261,10 +261,9 @@ async function screenOrigin(
   }
 }
 
-/** Studio sent the conversation it shows; it is not one a notification can land in. */
-const NO_LANDING =
-  "The conversation open in Studio is not one a notification can land in: open a conversation" +
-  " in Studio and add it from there.";
+/** Studio sent no conversation, or one a notification cannot land in: an add, or Track again
+ * on an item whose job was lost. */
+const NO_LANDING = "Studio has no conversation this notification can land in: open one first.";
 
 /** A screen conversation's key, as the host's `sessions.create` makes it; an incognito one
  * (`dashboard:incognito-<uuid>`) is left out, as it may not outlive the notification. */

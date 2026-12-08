@@ -2,7 +2,8 @@
  * The buyer's watchlist. sil keeps each item (the variant, when, then, and whether the buyer was
  * told); this gateway keeps its cadence as one job per item, which calls `shopping_watchlist_check`
  * and nothing else. A check that holds has aria tell the buyer in the item's conversation; the
- * next run confirms the tell to sil once that turn ran, and only then are the jobs gone.
+ * next run confirms the tell to sil once that turn ran, then the job is turned off, kept with its
+ * cadence and conversation for Track again.
  */
 
 import { randomUUID } from "node:crypto";
@@ -267,9 +268,9 @@ async function checkedItem(api: PluginAPI, id: string): Promise<Synced | undefin
 }
 
 /**
- * Makes this gateway's jobs agree with sil's item: a live item has exactly one item job, enabled
- * iff tracking, on the current check script; a found or ended item not yet told keeps its item job
- * so the next run tells or confirms; anything else has no job at all. Returns the cadence.
+ * Makes this gateway's jobs agree with sil's item: every item sil holds keeps at most one item
+ * job on the current check script, on while tracking or owed a tell, off while paused or told;
+ * an item sil no longer holds has none. Returns the cadence.
  */
 async function syncJob(
   api: PluginAPI,
@@ -289,26 +290,22 @@ async function sync(
   let changed = false;
   const [kept, ...extra] = await jobsNamed(`${ITEM_JOB}${item.id}`);
   for (const job of extra) changed = await removeJob(api, job, item.id, "duplicate");
-  const live = item.state === "tracking" || item.state === "paused";
   const owed = (item.state === "found" || item.state === "ended") && item.told === false;
-  if (!live) {
-    if (!owed) {
-      if (kept !== undefined) changed = await removeJob(api, kept, item.id, "settled");
-      for (const tell of await jobsNamed(`${TELL_JOB}${item.id}`)) {
-        changed = await removeJob(api, tell, item.id, "settled");
-      }
-      return { changed };
+  // The tell job lives only while a tell is owed.
+  if (!owed) {
+    for (const tell of await jobsNamed(`${TELL_JOB}${item.id}`)) {
+      changed = await removeJob(api, tell, item.id, item.state);
     }
-    if (kept === undefined) return { changed };
-    if (!kept.enabled) await cron().update(kept.id, { enabled: true });
-    return { ...everyOf(kept), changed: changed || !kept.enabled };
   }
-  // A live item owes no tell: one left from before a re-track goes.
-  for (const tell of await jobsNamed(`${TELL_JOB}${item.id}`)) {
-    changed = await removeJob(api, tell, item.id, "live");
+  if (item.state === "gone") {
+    if (kept !== undefined) changed = await removeJob(api, kept, item.id, "gone");
+    return { changed };
   }
-  const enabled = item.state === "tracking";
+  // On while tracking, or while a tell is owed so the next run tells or confirms; off while
+  // paused or told, kept for its cadence and conversation against Track again.
+  const enabled = item.state === "tracking" || owed;
   if (kept === undefined) {
+    if (item.state !== "tracking" && item.state !== "paused") return { changed };
     if (every === undefined || origin === undefined) throw new NeedsEvery(item.id);
     const job = await cron().add(itemJob(item.id, every, origin, enabled));
     api.logger.info("sil_watchlist_job_added", { item_id: item.id, job_id: job.id, every });
@@ -327,6 +324,7 @@ async function sync(
     job_id: job.id,
     every: everyOf(job).every,
     state: item.state,
+    enabled,
   });
   return { ...everyOf(job), changed: true };
 }
