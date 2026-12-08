@@ -112,7 +112,7 @@ to their address: "Do you want me to add it to your watchlist and notify you whe
 can check every hour, day or week." A pick they can order within their price gets no offer.
 
 Add it with `shopping_watchlist` only on their yes, on their terms, and say back in one line what you added:
-"Done, I'll check every week."
+"Done, I'll check every week and notify you."
 
 Asked what is on their watchlist, or to change an item's price or how often, pause it or take it off, do it
 with `shopping_watchlist` and say what changed.
