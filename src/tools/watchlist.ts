@@ -69,13 +69,13 @@ const TELL_JOB = "sil-watchlist-tell:";
 /** The host runs a script job in session `…cron:<job id>:trigger`; nothing else is named so. */
 const CHECK_SESSION = /(?:^|:)cron:([^:]+):trigger$/;
 /** aria's actions on the write route; `told` is the check's alone. */
-const ARIA_WRITES = new Set(["add", "change", "remove"]);
+const ARIA_WRITES = new Set(["add", "change", "remove", "notify"]);
 
 const DESCRIPTION =
   "The buyer's watchlist, one variant an item: `add` one only on their yes, with when it can be" +
   " ordered (`ship_to`, `at_most`) and how often to check (`every`); `list`, `change` (price," +
-  " address, `every`, or `state` paused or tracking) or `remove` one. Money is in the minor" +
-  " unit: €130 is 13000.";
+  " address, `every`, or `state` paused or tracking) or `remove` one; `notify` turns its email on" +
+  " or off. Money is in the minor unit: €130 is 13000.";
 
 type State = "tracking" | "paused" | "found" | "ended";
 type Ending = "variant_gone" | "expired" | "address_gone";
@@ -165,6 +165,7 @@ type Listed = {
   items: Item[];
   tracking: number;
   limit: number;
+  notifications: Notifications;
 };
 
 /** What a watchlist action answers: sil's body, as the schema reads it, or a refusal. */
@@ -434,9 +435,14 @@ async function acted(
       return await remove(api, caller, body);
     case "list":
       return { answer: await list(api, caller) };
+    case "notify":
+      return { answer: await notify(api, caller, body) };
     default:
       return {
-        answer: refusal("invalid_request", "`action` is one of add, list, change, remove."),
+        answer: refusal(
+          "invalid_request",
+          "`action` is one of add, list, change, remove, notify.",
+        ),
       };
   }
 }
@@ -576,6 +582,21 @@ async function list(api: PluginAPI, caller: Caller): Promise<Answer> {
     return job === undefined ? item : { ...item, ...everyOf(job), ...checkedOf(job) };
   });
   return { ...read.body, items };
+}
+
+/** How the buyer is notified, set on sil alone: no job follows it. */
+async function notify(
+  api: PluginAPI,
+  caller: Caller,
+  body: Record<string, unknown>,
+): Promise<Answer> {
+  const written = await silWrite(api, body, caller);
+  if (written.kind === "refused") return written.body;
+  if (written.body.notifications === undefined) {
+    return unread(api, WRITE, "a notify answered no notifications");
+  }
+  api.logger.info("sil_watchlist_notify_set", { email: written.body.notifications.email.on });
+  return written.body;
 }
 
 /** A change that sends sil nothing still answers the item as it stands. */
@@ -1013,7 +1034,7 @@ function watchlistParameters(): ToolDefinition["parameters"] {
         .filter((arm) => ARIA_WRITES.has(arm.properties.action.const))
         .map((arm) => {
           const action = arm.properties.action.const;
-          return action === "remove" ? arm : withEvery(arm, action === "add");
+          return action === "add" || action === "change" ? withEvery(arm, action === "add") : arm;
         }),
     ],
   };
