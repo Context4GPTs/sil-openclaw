@@ -166,11 +166,20 @@ type Written = {
   status: "ok";
   removed?: string;
   email?: "sent" | "off" | "already" | "failed";
-} & ({ item: Item; notifications: Notifications } | { item?: never; notifications?: Notifications });
+} & (
+  | { item: Item; notifications: Notifications }
+  | { item?: never; notifications?: Notifications }
+);
 
 interface Notifications {
   /** `last_failure`: the provider's last permanent refusal, kept until email goes again. */
-  email: { to: string; on: boolean; last_failure: { on: string; reason: string } | null };
+  /** `verified`: email goes only to a verified address. */
+  email: {
+    to: string;
+    on: boolean;
+    verified: boolean;
+    last_failure: { on: string; reason: string } | null;
+  };
 }
 
 type Listed = {

@@ -318,6 +318,7 @@
           "type": "object",
           "required": [
             "to",
+            "verified",
             "on",
             "last_failure"
           ],
@@ -325,6 +326,10 @@
             "to": {
               "type": "string",
               "description": "Names the address it goes to: the one they signed in with."
+            },
+            "verified": {
+              "type": "boolean",
+              "description": "Says whether that address is verified; email goes only to a verified one."
             },
             "on": {
               "type": "boolean",
