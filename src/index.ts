@@ -32,6 +32,7 @@ import {
   getWebUrlSource,
   getApiUrl,
   getApiUrlSource,
+  getStudioUrl,
   type SilPluginConfig,
 } from "./lib/config.js";
 import { ensureDataDir, getDataDir } from "./lib/credentials.js";
@@ -49,9 +50,15 @@ export default definePluginEntry({
     "sil commerce plugin for OpenClaw — register on sil, read your identity,"
     + " and search and look up products in the sil catalog.",
   register(api) {
-    applyPluginConfigOverrides(
-      api.pluginConfig as SilPluginConfig | undefined,
-    );
+    try {
+      applyPluginConfigOverrides(api.pluginConfig as SilPluginConfig | undefined);
+    } catch (err) {
+      // A knob set wrong refuses the load, never runs on a guess.
+      api.logger.error("sil_plugin_config_refused", {
+        cause: err instanceof Error ? err.message : String(err),
+      });
+      throw err;
+    }
 
     // Guarantee the data home exists from the instant register() returns — not
     // lazily on first write — so tokens and config have one consistent home from
@@ -123,6 +130,7 @@ export default definePluginEntry({
       api_url_source: getWebUrlSource(),
       sil_api_url: getApiUrl(),
       sil_api_url_source: getApiUrlSource(),
+      studio_url: getStudioUrl() ?? null,
     });
   },
 });

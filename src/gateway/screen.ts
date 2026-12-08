@@ -12,6 +12,7 @@ import type { PluginAPI, RespondFn } from "openclaw/plugin-sdk/plugin-entry";
 
 import { latestSession, readAnswer, signedInPrincipal } from "../lib/answers.js";
 import { requestSchema } from "../lib/artifacts.js";
+import { DASHBOARD_KEY } from "../lib/session-key.js";
 import { readHostVersion } from "../lib/host-wiring.js";
 import { logScreen } from "../lib/screen-log.js";
 import { callRoute, type RefusalBody, type StatusBody } from "../lib/shopping-call.js";
@@ -223,8 +224,7 @@ function watchlistGate(
 
 /**
  * The Studio conversation a new job notifies in: the key `sessions.create` makes,
- * `agent:<agent id>:dashboard:<uuid>` (OpenClaw 2026.11.3 `buildDashboardSessionKey`), held in
- * that agent's store. Any other conversation Studio shows cannot take a notification.
+ * `agent:<agent id>:dashboard:<uuid>`, held in that agent's store. Any other conversation Studio shows cannot take a notification.
  */
 async function screenOrigin(
   api: PluginAPI,
@@ -264,11 +264,6 @@ async function screenOrigin(
 /** Studio sent no conversation, or one a notification cannot land in: an add, or Track again
  * on an item whose job was lost. */
 const NO_LANDING = "Studio has no conversation this notification can land in: open one first.";
-
-/** A screen conversation's key, as the host's `sessions.create` makes it; an incognito one
- * (`dashboard:incognito-<uuid>`) is left out, as it may not outlive the notification. */
-const DASHBOARD_KEY =
-  /^agent:([^:]+):dashboard:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 function refusedWith(message: string): { kind: "refused"; answer: RefusalBody } {
   return { kind: "refused", answer: { status: "invalid_request", message } };

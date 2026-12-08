@@ -23,8 +23,10 @@ import type {
 
 import { keepAnswer } from "../lib/answers.js";
 import { artifact } from "../lib/artifacts.js";
+import { getStudioUrl } from "../lib/config.js";
 import { readHostVersion } from "../lib/host-wiring.js";
 import { runOf, type Run } from "../lib/run.js";
+import { DASHBOARD_KEY } from "../lib/session-key.js";
 import { callRoute, type RefusalBody, type ShoppingCall } from "../lib/shopping-call.js";
 import type { Caller } from "../lib/sil-client.js";
 import { jsonResult } from "../lib/tool-result.js";
@@ -718,12 +720,22 @@ async function tell(
     api.logger.info("sil_watchlist_tell_pending", { item_id: id, job_id: turn.id, status });
     return false;
   }
-  const told = await silWrite(api, { action: "told", id }, caller);
+  const told = await silWrite(api, { action: "told", id, ...conversationUrl(job) }, caller);
   if (told.kind === "refused") {
     throw new Error(`${CHECK_TOOL}: item ${id} tell unconfirmed: ${told.body.status}`);
   }
   api.logger.info("sil_watchlist_told", { item_id: id, job_id: turn.id });
   return true;
+}
+
+/** Where the buyer reads the tell in Studio, `#c/<key>` as Studio routes it: only for a Studio
+ * conversation, as any other key may name a chat handle, and only with `studio_url` set. */
+function conversationUrl(job: CronJob): { conversation_url?: string } {
+  const studio = getStudioUrl();
+  const key = job.sessionKey;
+  return studio === undefined || key === undefined || !DASHBOARD_KEY.test(key)
+    ? {}
+    : { conversation_url: `${studio}/#c/${key}` };
 }
 
 /** The item's tell job: the one there unless its turn failed or was skipped, else a new one. */
