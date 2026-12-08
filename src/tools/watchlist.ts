@@ -248,6 +248,13 @@ async function reconcile(api: PluginAPI): Promise<void> {
   }
   const items = new Map(read.body.items.map((item) => [item.id, item]));
   const ids = new Set((await jobsNamed(ITEM_JOB)).map((job) => job.name.slice(ITEM_JOB.length)));
+  // A live item with no job is never checked, and none can be made without its cadence and
+  // conversation: said, so an operator sees it; the buyer's Track again or a new add makes one.
+  for (const item of items.values()) {
+    if ((item.state === "tracking" || item.state === "paused") && !ids.has(item.id)) {
+      api.logger.warn("sil_watchlist_item_unscheduled", { item_id: item.id, state: item.state });
+    }
+  }
   for (const id of ids) {
     // The read is capped: an id it left out is asked of sil by itself.
     const item = items.get(id) ?? (await checkedItem(api, id));
