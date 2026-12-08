@@ -286,6 +286,51 @@
       "minLength": 1,
       "maxLength": 256,
       "description": "Names the item taken off."
+    },
+    "email": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "sent"
+        },
+        {
+          "type": "string",
+          "const": "off"
+        },
+        {
+          "type": "string",
+          "const": "already"
+        }
+      ],
+      "description": "Says whether the told emailed the buyer: sent now, off by their choice, or sent before."
+    },
+    "notifications": {
+      "type": "object",
+      "required": [
+        "email"
+      ],
+      "properties": {
+        "email": {
+          "type": "object",
+          "required": [
+            "to",
+            "on"
+          ],
+          "properties": {
+            "to": {
+              "type": "string",
+              "description": "Names the address it goes to: the one they signed in with."
+            },
+            "on": {
+              "type": "boolean",
+              "description": "Says whether it is on."
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false,
+      "description": "How the buyer hears of an item found or ended besides your word: by email, unless off."
     }
   },
   "additionalProperties": false

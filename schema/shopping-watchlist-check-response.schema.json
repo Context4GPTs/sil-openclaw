@@ -60,7 +60,7 @@
     },
     "told": {
       "type": "boolean",
-      "description": "Says, once found or ended, whether the buyer was told: false, tell them."
+      "description": "Says, once found or ended, whether the tell is done, email included: false, tell them."
     },
     "variant": {
       "type": "object",

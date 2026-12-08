@@ -152,12 +152,13 @@ type Written = {
   status: "ok";
   item?: Item;
   removed?: string;
-  email?: "sent" | "off" | "already";
+  email?: "sent" | "off" | "already" | "failed";
   notifications?: Notifications;
 };
 
 interface Notifications {
-  email: { to: string; on: boolean };
+  /** `last_failure`: the provider's last permanent refusal, kept until email goes again. */
+  email: { to: string; on: boolean; last_failure: { on: string; reason: string } | null };
 }
 
 type Listed = {
@@ -784,7 +785,9 @@ async function tell(
     throw new Error(`${CHECK_TOOL}: item ${id} tell unconfirmed: ${status}`);
   }
   api.logger.info("sil_watchlist_told", { item_id: id, job_id: turn.id });
-  api.logger.info("sil_watchlist_email", { item_id: id, email: told.email });
+  // "failed" is the provider's permanent refusal, recorded once by sil: confirmed, nothing owed.
+  const level = told.email === "failed" ? "warn" : "info";
+  api.logger[level]("sil_watchlist_email", { item_id: id, email: told.email });
   return true;
 }
 
@@ -1028,6 +1031,11 @@ function watchlistParameters(): ToolDefinition["parameters"] {
   const write = artifact("watchlist-write-request");
   const arms = write["anyOf"];
   if (!Array.isArray(arms)) throw new Error("shopping-watchlist-write-request: no `anyOf` arms");
+  const held = new Set((arms as Arm[]).map((arm) => arm.properties.action.const));
+  const missing = [...ARIA_WRITES].filter((action) => !held.has(action));
+  if (missing.length > 0) {
+    throw new Error(`shopping-watchlist-write-request: no \`${missing.join("`, `")}\` arm`);
+  }
   const every = { type: "string", enum: Object.keys(EVERY), description: "How often to check it." };
   const withEvery = (arm: Arm, required: boolean): Arm => ({
     ...arm,
