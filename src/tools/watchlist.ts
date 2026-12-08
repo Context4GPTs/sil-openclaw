@@ -159,12 +159,32 @@ type Listed = {
 export type Answer = Written | Listed | RefusalBody;
 type Sil<T> = { kind: "ok"; body: T } | { kind: "refused"; body: RefusalBody };
 
+/** What `Checked` promises past the schema file, which states each field alone: the fields a
+ * state carries together. An answer that holds without an offer fails here, unread. */
+const CHECK_STATES = {
+  anyOf: [
+    { properties: { state: { enum: ["tracking", "paused"] }, holds: { const: false } } },
+    {
+      properties: { state: { const: "found" }, holds: { const: true }, told: { const: false } },
+      required: ["told", "offer"],
+    },
+    {
+      properties: { state: { const: "found" }, holds: { const: false }, told: { const: true } },
+      required: ["told"],
+    },
+    {
+      properties: { state: { const: "ended" }, holds: { const: false } },
+      required: ["ended", "told"],
+    },
+  ],
+};
+
 /** sil's answers, checked against the schema files the plugin ships, once each, at the
  * boundary: past it, the answer is the type its schema says. */
 const ANSWERS = {
   write: Compile(artifact("watchlist-write-response")),
   read: Compile(artifact("watchlist-read-response")),
-  check: Compile(artifact("watchlist-check-response")),
+  check: Compile({ allOf: [artifact("watchlist-check-response"), CHECK_STATES] }),
 };
 
 /** A live item with no job, and nothing to make one from. */
@@ -570,24 +590,27 @@ async function silItem(
 }
 
 const silWrite = (api: PluginAPI, body: Record<string, unknown>, caller: Caller) =>
-  silCall<Written>(api, WRITE, ANSWERS.write, body, caller);
+  silCall(api, WRITE, ANSWERS.write, (v): v is Written => ANSWERS.write.Check(v), body, caller);
 const silRead = (api: PluginAPI, caller: Caller) =>
-  silCall<Listed>(api, READ, ANSWERS.read, {}, caller);
+  silCall(api, READ, ANSWERS.read, (v): v is Listed => ANSWERS.read.Check(v), {}, caller);
 const silCheck = (api: PluginAPI, id: string, caller: Caller) =>
-  silCall<Checked>(api, CHECK, ANSWERS.check, { id }, caller);
+  silCall(api, CHECK, ANSWERS.check, (v): v is Checked => ANSWERS.check.Check(v), { id }, caller);
 
-/** One sil call whose answer is checked against its schema before anything reads it. */
+/** One sil call whose answer passes its schema before anything reads it: `is` is that check,
+ * as the type its schema reads to. */
 async function silCall<T>(
   api: PluginAPI,
   route: ShoppingCall,
   schema: Validator,
+  is: (value: unknown) => value is T,
   body: Record<string, unknown>,
   caller: Caller,
 ): Promise<Sil<T>> {
   const called = await callRoute(api, route, body, caller);
   if (called.kind === "refused") return called;
-  if (schema.Check(called.body)) return { kind: "ok", body: called.body as T };
-  const [first] = schema.Errors(called.body);
+  const answer: unknown = called.body;
+  if (is(answer)) return { kind: "ok", body: answer };
+  const [first] = schema.Errors(answer);
   const why = first === undefined ? "unknown" : `${first.instancePath} ${first.message}`;
   return { kind: "refused", body: unread(api, route, why) };
 }
