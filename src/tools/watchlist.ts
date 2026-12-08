@@ -343,27 +343,38 @@ export async function watchlistAct(
   if (every !== undefined && !isEvery(every)) {
     return refusal("invalid_request", "`every` is one of hour, day or week.");
   }
-  const body = { action, ...rest };
-  let answer: Answer;
-  switch (action) {
+  try {
+    const answer = await acted(api, caller, { action, ...rest }, every, origin);
+    const item = answer["item"] as Item | undefined;
+    const id = item?.id ?? answer["removed"];
+    if (action !== "list" && answer.status === "ok" && typeof id === "string") announce(api, id);
+    return answer;
+  } catch (err) {
+    // sil's calls answer refusals, never throw: what throws here is the gateway's scheduler.
+    logFailure(api, "scheduler", err);
+    return refusal("retryable", "The gateway's scheduler did not answer: try again.");
+  }
+}
+
+async function acted(
+  api: PluginAPI,
+  caller: Caller,
+  body: Record<string, unknown> & { action: unknown },
+  every: Every | undefined,
+  origin: Origin | undefined,
+): Promise<Answer> {
+  switch (body.action) {
     case "add":
-      answer = await add(api, caller, body, every, origin);
-      break;
+      return await add(api, caller, body, every, origin);
     case "change":
-      answer = await change(api, caller, body, every, origin);
-      break;
+      return await change(api, caller, body, every, origin);
     case "remove":
-      answer = await remove(api, caller, body);
-      break;
+      return await remove(api, caller, body);
     case "list":
       return await list(api, caller);
     default:
       return refusal("invalid_request", "`action` is one of add, list, change, remove.");
   }
-  const item = answer["item"] as Item | undefined;
-  const id = item?.id ?? answer["removed"];
-  if (answer["status"] === "ok" && typeof id === "string") announce(api, id);
-  return answer;
 }
 
 async function add(
