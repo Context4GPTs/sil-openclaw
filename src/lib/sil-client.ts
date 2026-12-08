@@ -81,7 +81,7 @@ import { readTokens, writeTokens } from "./credentials.js";
 /** Per-request timeout: a stalled endpoint must not wedge a call forever. 45 s for every
  * route that answers from what sil already holds — at 15 s the plugin refused 7 of 12 live
  * calls sil-api went on to finish (2026-09-15). */
-const REQUEST_TIMEOUT_MS = 45_000;
+export const REQUEST_TIMEOUT_MS = 45_000;
 
 /** The user identity sil-web returns inside a successful claim. */
 export interface ClaimedUser {

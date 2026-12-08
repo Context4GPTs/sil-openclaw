@@ -28,7 +28,7 @@ import { readHostVersion } from "../lib/host-wiring.js";
 import { runOf, type Run } from "../lib/run.js";
 import { DASHBOARD_KEY } from "../lib/session-key.js";
 import { callRoute, type RefusalBody, type ShoppingCall } from "../lib/shopping-call.js";
-import type { Caller } from "../lib/sil-client.js";
+import { REQUEST_TIMEOUT_MS, type Caller } from "../lib/sil-client.js";
 import { jsonResult } from "../lib/tool-result.js";
 import { readInstalledVersion } from "../lib/version-advisory.js";
 
@@ -50,13 +50,18 @@ const TELL_WAIT_MS = 600_000;
 const TELL_POLL_MS = 2_000;
 /** A told sil deferred (the mail provider failed) is confirmed again by a check this much later. */
 const TOLD_RETRY_MS = 60_000;
+/** sil requests a check's run may make: the check, and at most one token refresh and its retry. */
+const CHECK_RUN_REQUESTS = 3;
+/** The scheduler's own calls in a check's run: the job list, the tell job's add and enqueue, a
+ * sync. */
+const CHECK_RUN_SCHEDULER_MS = 15_000;
 /** The host fails a script that returns no object. */
 const CHECK_PAYLOAD = {
   kind: "script",
   script: `await ${CHECK_TOOL}({});\nreturn {};`,
   toolsAllow: [CHECK_TOOL],
   toolBudget: 1,
-  timeoutSeconds: 60,
+  timeoutSeconds: (CHECK_RUN_REQUESTS * REQUEST_TIMEOUT_MS + CHECK_RUN_SCHEDULER_MS) / 1000,
 } as const satisfies CronPayload;
 /** Day month year, as the buyer reads a date. */
 const READ_ON = new Intl.DateTimeFormat("en-GB", {
