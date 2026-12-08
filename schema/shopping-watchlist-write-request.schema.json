@@ -198,7 +198,7 @@
         },
         "email": {
           "type": "boolean",
-          "description": "True emails them each item found or ended, once you told them; false, none."
+          "description": "True emails them each item found or ended from now on, once you told them; false, none."
         }
       },
       "additionalProperties": false

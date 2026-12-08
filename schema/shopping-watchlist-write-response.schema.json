@@ -300,9 +300,13 @@
         {
           "type": "string",
           "const": "already"
+        },
+        {
+          "type": "string",
+          "const": "failed"
         }
       ],
-      "description": "Says whether the told emailed the buyer: sent now, off by their choice, or sent before."
+      "description": "Says the told’s email, decided once: sent now, sent before, off (their email was off then; never sent later), or failed: refused for good, not sent to that address again."
     },
     "notifications": {
       "type": "object",
@@ -314,7 +318,8 @@
           "type": "object",
           "required": [
             "to",
-            "on"
+            "on",
+            "last_failure"
           ],
           "properties": {
             "to": {
@@ -324,6 +329,33 @@
             "on": {
               "type": "boolean",
               "description": "Says whether it is on."
+            },
+            "last_failure": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "required": [
+                    "on",
+                    "reason"
+                  ],
+                  "properties": {
+                    "on": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "Says when it was refused."
+                    },
+                    "reason": {
+                      "type": "string",
+                      "description": "Quotes the provider’s reason."
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Says the last email to `to` the provider refused for good; null once one went since."
             }
           },
           "additionalProperties": false

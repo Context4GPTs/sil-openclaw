@@ -310,7 +310,8 @@
           "type": "object",
           "required": [
             "to",
-            "on"
+            "on",
+            "last_failure"
           ],
           "properties": {
             "to": {
@@ -320,6 +321,33 @@
             "on": {
               "type": "boolean",
               "description": "Says whether it is on."
+            },
+            "last_failure": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "required": [
+                    "on",
+                    "reason"
+                  ],
+                  "properties": {
+                    "on": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "Says when it was refused."
+                    },
+                    "reason": {
+                      "type": "string",
+                      "description": "Quotes the provider’s reason."
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Says the last email to `to` the provider refused for good; null once one went since."
             }
           },
           "additionalProperties": false
