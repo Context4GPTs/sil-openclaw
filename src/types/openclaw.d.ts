@@ -144,9 +144,8 @@ declare module "openclaw/plugin-sdk/plugin-entry" {
     add(input: CronJobCreate): Promise<CronJob>;
     update(id: string, patch: Partial<CronJobCreate>): Promise<CronJob>;
     remove(id: string): Promise<{ ok: boolean; removed: boolean }>;
-    /** Admits a run now through the scheduler's queue; `"if-enabled"` leaves a disabled job be.
-     * Absent on older hosts. */
-    enqueueRun?(id: string, mode: "if-enabled"): Promise<CronRunResult>;
+    /** Admits a run now through the scheduler's queue; `"if-enabled"` leaves a disabled job be. */
+    enqueueRun(id: string, mode: "if-enabled"): Promise<CronRunResult>;
   }
 
   /** 2026.11.3 `src/cron/service/state.ts` `CronRunResult`. */

@@ -852,22 +852,21 @@ async function scheduleTell(
   return told;
 }
 
-/** Asks the scheduler to run a job now; a host without `enqueueRun`, or one that fails it, runs
- * it on its due `at`. Answers how the run was asked, for the log. */
+/** Asks the scheduler to run a job now. Answers how it went, for the log; a request that throws
+ * is logged, and the job runs on its due `at` all the same. */
 async function requestRun(
   api: PluginAPI,
   scheduler: CronService,
   jobId: string,
   id: string,
 ): Promise<string> {
-  if (scheduler.enqueueRun === undefined) return "at";
   try {
     const run = await scheduler.enqueueRun(jobId, "if-enabled");
     if (!run.ok) return "refused";
     return "enqueued" in run ? "enqueued" : run.ran ? "ran" : run.reason;
   } catch (err) {
-    logFailure(api, "tell_enqueue", err, id);
-    return "at";
+    logFailure(api, "enqueue", err, id);
+    return "failed";
   }
 }
 
