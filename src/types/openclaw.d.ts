@@ -173,6 +173,8 @@ declare module "openclaw/plugin-sdk/plugin-entry" {
 
   export interface CronJobCreate {
     name: string;
+    /** Free text kept with the job; `""` in a patch clears it. */
+    description?: string;
     agentId: string;
     enabled?: boolean;
     schedule: CronSchedule;
