@@ -56,6 +56,8 @@ const READ_ON = new Intl.DateTimeFormat("en-GB", {
   year: "numeric",
   timeZone: "UTC",
 });
+/** How often a settled item's sync looks whether its job's run is over. */
+const SETTLE_POLL_MS = 500;
 /** The tell starts once the check's own run has settled. */
 const TELL_DELAY_MS = 2_000;
 const ITEM_JOB = "sil-watchlist:";
@@ -642,15 +644,18 @@ function checkTool(api: PluginAPI, jobId: string, run: Run): ToolDefinition {
       }
       const answer = checked.kind === "ok" ? checked.body : undefined;
       const item: Synced = answer === undefined ? { id, state: "gone" } : syncedOf(id, answer);
+      // Only a tracking item keeps its job on: any other state may switch this very job.
+      const quiet = item.state === "tracking";
       await locked(id, async () => {
         // Keyed on the state: a live item owes no tell, whatever else the answer carries.
         if (answer !== undefined && settled(answer) && !answer.told) {
           item.told = await tellOrConfirm(api, caller, job, id, answer);
         }
-        await sync(api, item);
+        if (quiet) await sync(api, item);
       });
-      // Found, ended, told or gone: sil's item moved, beside the quiet runs that leave it be.
-      if (item.state !== "tracking" && item.state !== "paused") announce(api, id);
+      // Done once this run has settled: the host records a run whose job is disabled or removed
+      // mid-run as failed ("Cron job disabled by operator.").
+      if (!quiet) void settleAfterRun(api, job.id, item);
       api.logger.info("sil_watchlist_checked", {
         item_id: id,
         job_id: job.id,
@@ -661,6 +666,23 @@ function checkTool(api: PluginAPI, jobId: string, run: Run): ToolDefinition {
       return jsonResult({ state: item.state });
     },
   };
+}
+
+/** Syncs an item once its job's run is over, then announces it; the poll ends at the run's own
+ * timeout, and a sync it misses waits for the next run or start. */
+async function settleAfterRun(api: PluginAPI, jobId: string, item: Synced): Promise<void> {
+  try {
+    const deadline = Date.now() + CHECK_PAYLOAD.timeoutSeconds * 1000;
+    for (;;) {
+      const job = (await cron().list({ includeDisabled: true })).find((one) => one.id === jobId);
+      if (job?.state?.runningAtMs === undefined || Date.now() > deadline) break;
+      await new Promise((resolve) => setTimeout(resolve, SETTLE_POLL_MS));
+    }
+    await locked(item.id, () => sync(api, item));
+    announce(api, item.id);
+  } catch (err) {
+    logFailure(api, "settle", err, item.id);
+  }
 }
 
 function settled(checked: Checked): checked is Settled {
