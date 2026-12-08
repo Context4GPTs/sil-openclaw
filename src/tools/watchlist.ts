@@ -759,7 +759,7 @@ async function tell(
   const ran = await jobOnceIdle(turn.id, TELL_WAIT_MS, true);
   const status = ran === undefined ? "gone" : (ran.state?.lastRunStatus ?? "running");
   if (status !== "ok") {
-    api.logger.info("sil_watchlist_tell_pending", { item_id: id, job_id: turn.id, status });
+    api.logger.info("sil_watchlist_tell_unconfirmed", { item_id: id, job_id: turn.id, status });
     return false;
   }
   const told = await silTold(api, { action: "told", id, ...conversationUrl(job) }, caller);
