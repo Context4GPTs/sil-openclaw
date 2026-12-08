@@ -12,6 +12,7 @@ import {
   callShopping,
   refreshAndRetryOnce,
   type Caller,
+  type OkBody,
   type ShoppingOutcome,
   type ShoppingRoute,
 } from "./sil-client.js";
@@ -55,7 +56,7 @@ export interface RefusalBody extends Record<string, unknown> {
 
 /** The API's own 200 body, or the refusal to hand over as it stands. */
 export type CallResult =
-  | { kind: "ok"; body: Record<string, unknown> }
+  | { kind: "ok"; body: OkBody }
   | { kind: "refused"; body: RefusalBody };
 
 function refused(body: RefusalBody): CallResult {

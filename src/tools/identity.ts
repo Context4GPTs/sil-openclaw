@@ -162,7 +162,7 @@ function registerWhoami(api: PluginAPI): void {
 export async function readWhoami(
   api: PluginAPI,
   caller: Caller,
-): Promise<Record<string, unknown>> {
+): Promise<{ status: string } & Record<string, unknown>> {
   // 1 — no tokens on disk is the SAME state for a never-registered buyer and
   // for one whose token write failed in this process, so the in-process marker
   // is the only thing that tells the two apart.
@@ -215,7 +215,10 @@ export async function readWhoami(
 }
 
 /** Map a non-401 identity outcome to its answer. */
-function identityBody(api: PluginAPI, outcome: IdentityOutcome): Record<string, unknown> {
+function identityBody(
+  api: PluginAPI,
+  outcome: IdentityOutcome,
+): { status: string } & Record<string, unknown> {
   switch (outcome.kind) {
     case "ok":
       return { status: "ok", ...outcome.identity };
@@ -241,7 +244,7 @@ function identityBody(api: PluginAPI, outcome: IdentityOutcome): Record<string, 
 
 /** Not registered: a distinct, actionable outcome naming the recovery tool. No
  * identity fields (name/address) so the agent can't mistake it for a read. */
-function notRegistered(): Record<string, unknown> {
+function notRegistered(): { status: string } & Record<string, unknown> {
   return {
     status: "not_registered",
     message:
@@ -256,7 +259,7 @@ function notRegistered(): Record<string, unknown> {
  * because the recovery differs: a bare "run sil_register" fails to persist again
  * and loops, so `error` names the path and cause to fix first.
  */
-function persistenceFailed(error: string): Record<string, unknown> {
+function persistenceFailed(error: string): { status: string } & Record<string, unknown> {
   return {
     status: "persistence_failed",
     message:
@@ -270,7 +273,7 @@ function persistenceFailed(error: string): Record<string, unknown> {
 }
 
 /** Terminal: the session is fully expired (refresh rejected). Re-register. */
-function mustReregister(): Record<string, unknown> {
+function mustReregister(): { status: string } & Record<string, unknown> {
   return {
     status: "must_reregister",
     message:
@@ -282,7 +285,7 @@ function mustReregister(): Record<string, unknown> {
 
 /** Terminal-but-distinct: the token is valid but the user isn't provisioned (or
  * a principal mismatch). Refreshing would not help — guide the right recovery. */
-function forbidden(reason: string) {
+function forbidden(reason: string): { status: string } & Record<string, unknown> {
   const message =
     reason === "user_not_provisioned"
       ? "Your sil account is not fully set up. Complete onboarding (run"
@@ -293,7 +296,7 @@ function forbidden(reason: string) {
 }
 
 /** Transient: a network/5xx blip — try again, NOT a re-register (false terminal). */
-function transient(): Record<string, unknown> {
+function transient(): { status: string } & Record<string, unknown> {
   return {
     status: "retryable",
     message: "sil is temporarily unavailable. Please try sil_whoami again.",

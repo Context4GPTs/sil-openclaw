@@ -162,7 +162,7 @@ export interface ShoppingRoute {
  * sole refresh trigger; `forbidden` is terminal (a refresh cannot provision a user).
  */
 export type ShoppingOutcome =
-  | { kind: "ok"; body: Record<string, unknown> }
+  | { kind: "ok"; body: OkBody }
   | { kind: "unauthorized" }
   | { kind: "forbidden"; reason: string }
   | { kind: "invalid_request"; message: string }
@@ -192,8 +192,11 @@ function classifyShoppingResponse(status: number, body: unknown): ShoppingOutcom
 
   const envelope = asRecord(body);
   if (envelope === null || envelope["status"] !== "ok") return { kind: "retryable" };
-  return { kind: "ok", body: envelope };
+  return { kind: "ok", body: { ...envelope, status: "ok" } };
 }
+
+/** A 200 the API means as an answer: the one field the plugin reads, typed. */
+export type OkBody = { status: "ok" } & Record<string, unknown>;
 
 /**
  * Classify a claim response from its HTTP status AND body. The discriminant for

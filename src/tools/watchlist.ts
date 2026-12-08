@@ -23,7 +23,7 @@ import { artifact } from "../lib/artifacts.js";
 import { agentIds, readHostVersion } from "../lib/host-wiring.js";
 import { runOf, type Run } from "../lib/run.js";
 import { callRoute, type RefusalBody, type ShoppingCall } from "../lib/shopping-call.js";
-import type { Caller } from "../lib/sil-client.js";
+import type { Caller, OkBody } from "../lib/sil-client.js";
 import { jsonResult } from "../lib/tool-result.js";
 import { readInstalledVersion } from "../lib/version-advisory.js";
 
@@ -146,8 +146,9 @@ export interface Origin {
   sessionKey: string;
 }
 
-type Answer = Record<string, unknown>;
-type Called = { kind: "ok"; body: Answer } | { kind: "refused"; body: RefusalBody };
+/** What a watchlist action answers: sil's body, or a refusal. */
+export type Answer = OkBody | RefusalBody;
+type Called = { kind: "ok"; body: OkBody } | { kind: "refused"; body: RefusalBody };
 
 /** A live item with no job, and nothing to make one from. */
 class NeedsEvery extends Error {
@@ -368,7 +369,7 @@ export async function watchlistAct(
 async function add(
   api: PluginAPI,
   caller: Caller,
-  body: Answer,
+  body: Record<string, unknown>,
   every: Every | undefined,
   origin: Origin | undefined,
 ): Promise<Answer> {
@@ -404,7 +405,7 @@ async function add(
 async function change(
   api: PluginAPI,
   caller: Caller,
-  body: Answer & { id?: string; state?: string },
+  body: Record<string, unknown> & { id?: string; state?: string },
   every: Every | undefined,
   origin: Origin | undefined,
 ): Promise<Answer> {
@@ -455,7 +456,7 @@ async function staysLive(
 async function remove(
   api: PluginAPI,
   caller: Caller,
-  body: Answer & { id?: string },
+  body: Record<string, unknown> & { id?: string },
 ): Promise<Answer> {
   const removed = await callRoute(api, WRITE, body, caller);
   if (removed.kind === "ok" || removed.body.status === "not_found") {

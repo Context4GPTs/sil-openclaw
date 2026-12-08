@@ -152,9 +152,9 @@ async function call(
     "origin" in parsed
       ? await watchlistAct(api, caller, body, parsed.origin)
       : "route" in parsed
-        ? await routeAnswer(api, parsed.route, body, caller)
+        ? (await callRoute(api, parsed.route, body, caller)).body
         : await readWhoami(api, caller);
-  const status = String(answer["status"]);
+  const { status } = answer;
   if (status !== "ok") {
     logScreen(api, "info", "call_refused", { requestId, tool, reason: status });
     respond(true, SIGNED_OUT.has(status) ? NOT_FOUND : answer);
@@ -162,15 +162,6 @@ async function call(
   }
   logScreen(api, "info", "call_answered", { requestId, tool, by });
   respond(true, answer);
-}
-
-async function routeAnswer(
-  api: PluginAPI,
-  route: ScreenTool,
-  body: Record<string, unknown>,
-  caller: Caller,
-): Promise<Record<string, unknown>> {
-  return (await callRoute(api, route, body, caller)).body;
 }
 
 type ScreenTool = (typeof SHOPPING_TOOLS)[number];
