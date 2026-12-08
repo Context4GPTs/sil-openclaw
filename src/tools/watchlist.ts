@@ -170,7 +170,8 @@ type Listed = {
 
 /** What a watchlist action answers: sil's body, as the schema reads it, or a refusal. */
 export type Answer = Written | Listed | RefusalBody;
-type Refused = { kind: "refused"; body: RefusalBody };
+/** `unread` marks an answer this plugin could not read, apart from a refusal sil sent. */
+type Refused = { kind: "refused"; body: RefusalBody; unread?: true };
 type Sil<T> = { kind: "ok"; body: T } | Refused;
 
 /** What `Checked` promises past the schema file, which states each field alone: the fields a
@@ -642,7 +643,7 @@ async function silTold(
   const written = await silWrite(api, body, caller);
   if (written.kind === "refused") return written;
   return written.body.email === undefined
-    ? { kind: "refused", body: unread(api, WRITE, "a told answered no email") }
+    ? { kind: "refused", body: unread(api, WRITE, "a told answered no email"), unread: true }
     : { kind: "ok", email: written.body.email };
 }
 
@@ -669,7 +670,7 @@ async function silCall<T>(
   if (is(answer)) return { kind: "ok", body: answer };
   const [first] = schema.Errors(answer);
   const why = first === undefined ? "unknown" : `${first.instancePath} ${first.message}`;
-  return { kind: "refused", body: unread(api, route, why) };
+  return { kind: "refused", body: unread(api, route, why), unread: true };
 }
 
 /** An answer this plugin cannot read is a broken contract: logged, and never guessed at. */
@@ -766,11 +767,20 @@ async function tell(
     return false;
   }
   const told = await silTold(api, { action: "told", id, ...conversationUrl(job) }, caller);
+  if (told.kind === "refused" && told.body.status === "retryable" && told.unread !== true) {
+    // The buyer was told here; only the mail waits. The run ends ok and the tell job stays, so
+    // the next run confirms again: `told` is idempotent on sil.
+    api.logger.warn("sil_watchlist_email", {
+      item_id: id,
+      job_id: turn.id,
+      email: "retryable",
+      cause: told.body.message,
+    });
+    return false;
+  }
   if (told.kind === "refused") {
     const { status } = told.body;
     api.logger.warn("sil_watchlist_told_refused", { item_id: id, job_id: turn.id, status });
-    // Fails the run, so the next one confirms again: `told` is idempotent, and a mail the
-    // provider failed (retryable) is sent by that confirm.
     throw new Error(`${CHECK_TOOL}: item ${id} tell unconfirmed: ${status}`);
   }
   api.logger.info("sil_watchlist_told", { item_id: id, job_id: turn.id });
