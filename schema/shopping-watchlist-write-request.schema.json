@@ -80,7 +80,8 @@
               "const": "1_year"
             }
           ],
-          "description": "How long it tracks, from now; absent, 3_months."
+          "description": "How long it tracks, from now; absent, 3_months.",
+          "default": "3_months"
         }
       },
       "additionalProperties": false

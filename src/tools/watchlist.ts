@@ -95,8 +95,7 @@ const DESCRIPTION =
   "The buyer's watchlist, one variant an item: `add` one only on their yes, with when it can be" +
   " ordered (`ship_to`, `at_most`) and how often to check (`every`); `list`, `change` (price," +
   " address, `every`, or `state` paused or tracking) or `remove` one; `notify` turns the buyer's" +
-  " watchlist email on or off. `for` says how long it tracks (1_month, 3_months, 6_months, 1_year;" +
-  " absent, 3 months), counted from the add or change. Money is in the minor unit: €130 is 13000.";
+  ` watchlist email on or off. ${spanSentence()} Money is in the minor unit: €130 is 13000.`;
 
 type State = "tracking" | "paused" | "found" | "ended";
 type Ending = "variant_gone" | "expired" | "address_gone";
@@ -1286,6 +1285,29 @@ function watchlistParameters(): ToolDefinition["parameters"] {
         }),
     ],
   };
+}
+
+/** `for` as the add's schema declares it: its spans, and the one sil takes when it is absent. */
+function spanSentence(): string {
+  const arms = artifact("watchlist-write-request")["anyOf"];
+  const add = Array.isArray(arms)
+    ? (arms as Arm[]).find((arm) => arm.properties.action.const === "add")
+    : undefined;
+  const span = add?.properties["for"] as
+    | { anyOf?: { const?: unknown }[]; default?: unknown }
+    | undefined;
+  const spans = span?.anyOf?.map((one) => one.const);
+  if (
+    spans === undefined ||
+    !spans.every((one): one is string => typeof one === "string") ||
+    typeof span?.default !== "string"
+  ) {
+    throw new Error("shopping-watchlist-write-request: the add's `for` has no spans or default");
+  }
+  return (
+    `\`for\` says how long it tracks (${spans.join(", ")}; absent,` +
+    ` ${span.default.replaceAll("_", " ")}), counted from the add or change.`
+  );
 }
 
 interface Arm {
