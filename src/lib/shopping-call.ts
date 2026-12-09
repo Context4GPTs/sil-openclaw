@@ -6,7 +6,7 @@
 
 import type { PluginAPI } from "openclaw/plugin-sdk/plugin-entry";
 
-import type { RefusalCode } from "./artifacts.js";
+import type { RefusalCode } from "./refusal-codes.js";
 import { getApiUrl } from "./config.js";
 import { clearTokens, readTokens } from "./credentials.js";
 import {

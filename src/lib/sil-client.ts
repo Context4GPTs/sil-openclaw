@@ -75,7 +75,7 @@
  * node:fetch (global) only; no dependency.
  */
 
-import { refusalCodeOf, type RefusalCode } from "./artifacts.js";
+import { refusalCodeOf, type RefusalCode } from "./refusal-codes.js";
 import { getWebUrl } from "./config.js";
 import { readTokens, writeTokens } from "./credentials.js";
 
