@@ -1,0 +1,8 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.sil.com/shopping-watchlist-read-request.schema.json",
+  "title": "sil shopping_watchlist_read — request",
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+}

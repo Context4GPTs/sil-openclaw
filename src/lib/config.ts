@@ -9,6 +9,9 @@
  *   sil-API (commerce/identity reads — `sil_whoami`):
  *     1. `api.pluginConfig.sil_api_url`  2. `SIL_API_URL`  3. `DEFAULT_API_URL`
  *
+ * Studio's origin, for links into a conversation, is read once at load and checked there:
+ *     1. `api.pluginConfig.studio_url`  2. `STUDIO_URL`  3. none
+ *
  * The two-origin reality is load-bearing (see the sil-whoami card): refresh
  * is on sil-web (the only holder of the Auth0 client secret), the identity
  * read is on sil-api (the Fastify domain service). They are different
@@ -34,6 +37,8 @@ const DEFAULT_API_URL = "https://sil-api.4gpts.com";
 
 let _webUrl: string | null = null;
 let _apiUrl: string | null = null;
+/** Studio's origin, for a link to a conversation; none when neither source sets it. */
+let _studioUrl: string | undefined;
 
 export type ConfigSource = "config" | "env" | "default";
 
@@ -51,6 +56,7 @@ export type ConfigSource = "config" | "env" | "default";
 export interface SilPluginConfig {
   sil_web_url?: string;
   sil_api_url?: string;
+  studio_url?: string;
 }
 
 export function setWebUrl(url: string): void {
@@ -98,6 +104,13 @@ export function getApiUrlSource(): ConfigSource {
 export function applyPluginConfigOverrides(
   pluginConfig: SilPluginConfig | undefined,
 ): void {
+  const studio = pluginConfig?.studio_url;
+  _studioUrl =
+    typeof studio === "string" && studio.length > 0
+      ? studioOrigin(studio, "plugins.sil.config.studio_url")
+      : process.env["STUDIO_URL"]
+        ? studioOrigin(process.env["STUDIO_URL"], "STUDIO_URL")
+        : undefined;
   if (!pluginConfig) return;
 
   // Defensive runtime narrowing despite the typed parameter: the SDK's
@@ -111,4 +124,24 @@ export function applyPluginConfigOverrides(
   if (typeof sil_api_url === "string" && sil_api_url.length > 0) {
     setApiUrl(sil_api_url);
   }
+}
+
+export function getStudioUrl(): string | undefined {
+  return _studioUrl;
+}
+
+const LOOPBACK = /^(?:localhost|127(?:\.\d{1,3}){3}|\[::1\])$/;
+
+/** A bare origin, https, or http on loopback; anything else is refused at load, in words. */
+function studioOrigin(raw: string, source: string): string {
+  const url = URL.parse(raw);
+  const secure =
+    url?.protocol === "https:" || (url?.protocol === "http:" && LOOPBACK.test(url.hostname));
+  if (url === null || !secure || url.href !== `${url.origin}/`) {
+    throw new Error(
+      `${source} must be Studio's origin over https (http only on loopback), like` +
+        ` https://studio.example.com, with no path; got ${JSON.stringify(raw)}`,
+    );
+  }
+  return url.origin;
 }

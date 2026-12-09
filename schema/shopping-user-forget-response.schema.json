@@ -22,7 +22,8 @@
         "preference",
         "owned",
         "record",
-        "brief"
+        "brief",
+        "watchlist"
       ],
       "properties": {
         "memory": {
@@ -54,6 +55,11 @@
           "type": "integer",
           "minimum": 0,
           "description": "Briefs removed."
+        },
+        "watchlist": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Watchlist items removed."
         }
       },
       "additionalProperties": false,

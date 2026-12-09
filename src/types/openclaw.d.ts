@@ -11,6 +11,8 @@ declare module "openclaw/plugin-sdk/plugin-entry" {
     /** A factory is called per agent run with that run's context; `name` declares what
      * it returns, since the host cannot read a name off a function. */
     registerTool(tool: ToolDefinition | ToolFactory, opts?: { name?: string }): void;
+    /** A Gateway-hosted service: `start` runs once the gateway is up, `stop` before it goes. */
+    registerService(service: PluginService): void;
     /**
      * Register a plugin-owned gateway RPC method, dispatched to paired
      * clients over the already-authenticated `deviceToken` WS. `scope` is
@@ -62,15 +64,24 @@ declare module "openclaw/plugin-sdk/plugin-entry" {
      * Optional because a host that does not supply it must degrade to an
      * INCONCLUSIVE compat check (no finding), never a fabricated verdict.
      *
-     * The rest of the facade (`agent`, `llm`, `system`, `state`,
-     * `subagent`, `config.mutateConfigFile`, …) is deliberately NOT
-     * declared: this plugin detects and surfaces, it never mutates host
-     * state. Add back the exact member a tool needs when it needs it.
+     * `agent.session.getSessionEntryAsync` reads one conversation's entry, so a screen's
+     * session key is checked against the store. The rest of the facade is deliberately NOT
+     * declared: add back the exact member a tool needs when it needs it.
      *
      * NOTE: `api.version` (not declared) is the PLUGIN's own version, not
      * the host's — an easy and silent mis-read.
      */
-    runtime?: { version?: string };
+    runtime?: {
+      version?: string;
+      agent?: {
+        session?: {
+          getSessionEntryAsync(params: {
+            agentId: string;
+            sessionKey: string;
+          }): Promise<Record<string, unknown> | undefined>;
+        };
+      };
+    };
   }
 
   export interface ToolDefinition {
@@ -97,14 +108,97 @@ declare module "openclaw/plugin-sdk/plugin-entry" {
   }
 
   /** The host's `OpenClawPluginToolContext` (2026.9.3 `src/plugins/tool-types.ts`), cut to
-   * what sil reads. `sessionKey` is left undeclared on purpose: it carries chat handles. */
+   * what sil reads. `sessionKey` carries chat handles: it stays on the gateway, never sent to
+   * sil. */
   export interface ToolContext {
     /** The conversation's UUID, regenerated on /new and /reset. */
     sessionId?: string;
+    sessionKey?: string;
+    agentId?: string;
     activeModel?: { provider?: string; modelId?: string };
   }
 
-  export type ToolFactory = (ctx: ToolContext) => ToolDefinition;
+  /** `null` keeps the tool out of this run's tool list. */
+  export type ToolFactory = (ctx: ToolContext) => ToolDefinition | null;
+
+  export interface PluginService {
+    id: string;
+    start(ctx: ServiceContext): void | Promise<void>;
+    stop?(): void | Promise<void>;
+  }
+
+  /** `getCron()` again after a scheduler replacement: a handle rejects once replaced. */
+  export interface ServiceContext {
+    getCron?(): CronService | undefined;
+    /** Absent where the process runs no Gateway broadcaster. The host sends `name` to clients
+     * holding `scope` as `plugin.<plugin id>.<name>`; one lowercase segment, bounded JSON. */
+    gatewayEvents?: {
+      emit(name: string, payload: unknown, opts: { scope: OperatorScope }): void;
+    };
+  }
+
+  /** The service's scheduler handle (2026.11.3 `src/plugins/service-cron.ts`), cut to what sil
+   * uses. */
+  export interface CronService {
+    list(opts?: { includeDisabled?: boolean }): Promise<CronJob[]>;
+    add(input: CronJobCreate): Promise<CronJob>;
+    update(id: string, patch: Partial<CronJobCreate>): Promise<CronJob>;
+    remove(id: string): Promise<{ ok: boolean; removed: boolean }>;
+    /** Admits a run now through the scheduler's queue; `"if-enabled"` leaves a disabled job be. */
+    enqueueRun(id: string, mode: "if-enabled"): Promise<CronRunResult>;
+  }
+
+  /** 2026.11.3 `src/cron/service/state.ts` `CronRunResult`. */
+  export type CronRunResult =
+    | { ok: true; ran: true }
+    | { ok: true; enqueued: true; runId: string }
+    | {
+      ok: true;
+      ran: false;
+      reason: "disabled" | "not-due" | "already-running" | "invalid-spec" | "stopped" | "ownerless";
+    }
+    | { ok: false };
+
+  export type CronSchedule = { kind: "every"; everyMs: number } | { kind: "at"; at: string };
+
+  export type CronPayload =
+    | {
+      kind: "script";
+      script: string;
+      toolsAllow: readonly string[];
+      toolBudget: number;
+      timeoutSeconds: number;
+    }
+    | { kind: "agentTurn"; message: string; toolsAllow: string[] };
+
+  export interface CronJobCreate {
+    name: string;
+    /** Free text kept with the job; `""` in a patch clears it. */
+    description?: string;
+    agentId: string;
+    enabled?: boolean;
+    schedule: CronSchedule;
+    sessionTarget: string;
+    /** The creating conversation: where the host sends this job's own notices. */
+    sessionKey?: string;
+    payload: CronPayload;
+    delivery: { mode: "none" };
+    failureAlert?: false;
+    deleteAfterRun?: boolean;
+  }
+
+  export interface CronJob extends CronJobCreate {
+    id: string;
+    enabled: boolean;
+    /** `runningAtMs` while a run is in flight; `lastRunAtMs` and `lastRunStatus` once one has
+     * finished, with the error's message on an `error`. */
+    state?: {
+      runningAtMs?: number;
+      lastRunAtMs?: number;
+      lastRunStatus?: "ok" | "error" | "skipped";
+      lastError?: string;
+    };
+  }
 
   /** The host's closed operator-privilege set
    * (`src/gateway/operator-scopes.ts:4`). `operator.read` is also satisfied by
@@ -129,14 +223,12 @@ declare module "openclaw/plugin-sdk/plugin-entry" {
   ) => void;
 
   /** The host hands the handler `{req, params, client, isWebchatConnect, respond,
-   * context}`; only the two members sil consumes are declared, per this file's
-   * minimal-subset discipline. `client` / `context` / `req` are deliberately
-   * absent — transport authz is the host's (it runs the scope check before us)
-   * and principal binding is ours (the sil account that stored the page), so
-   * reading the socket would be a third, wrong, source of truth. */
+   * context}`. The host checks the method's own scope before us; `client.connect.scopes` is
+   * read only where one method serves a read and a write (the watchlist on `sil.call`). */
   export type GatewayRequestHandler = (opts: {
     params: Record<string, unknown>;
     respond: RespondFn;
+    client?: { connect?: { scopes?: readonly string[] } } | null;
   }) => Promise<void> | void;
 
   export interface ToolResult {
