@@ -11,6 +11,7 @@ import { clearTokens, readTokens } from "./credentials.js";
 import {
   callShopping,
   refreshAndRetryOnce,
+  type ApiRefusal,
   type Caller,
   type ShoppingOutcome,
   type ShoppingRoute,
@@ -25,9 +26,8 @@ export const DOMAIN_GET_ROUTE = {
 } as const;
 
 /**
- * What the agent runs next on a 404. Only that: a status earns a fixed next call only when
- * its cause is unambiguous, and `invalid_request` covers several causes on one route, so
- * its next move is its own message's to name.
+ * What the agent runs next on a 404 that sil named no recovery for. Only that: a status earns
+ * a fixed next call only when its cause is unambiguous; any other refusal's next move is sil's.
  */
 export type RefusalRecovery = Partial<Record<"not_found", string>>;
 
@@ -36,17 +36,18 @@ export type RefusalRecovery = Partial<Record<"not_found", string>>;
 export interface ShoppingCall extends ShoppingRoute {
   readonly name: string;
   readonly recovery?: RefusalRecovery;
+  /** sil answers a repeat of one tool call with what the first did, so a lost answer is re-asked. */
+  readonly replays?: true;
 }
 
-/** The status inside a refusal envelope, surfaced beside it so a caller can log WHY the
- * call was refused without parsing the result it must hand over unread. */
+/** The plugin's own status, or sil's refusal code as sil sent it (`personal_details`, `full`,
+ * …), surfaced so a caller can log WHY without parsing the result it hands over unread. */
 export type RefusalStatus =
   | "not_registered"
   | "must_reregister"
-  | "invalid_request"
-  | "not_found"
   | "forbidden"
-  | "retryable";
+  | "retryable"
+  | ApiRefusal["code"];
 
 export interface RefusalBody extends Record<string, unknown> {
   status: RefusalStatus;
@@ -85,7 +86,7 @@ export async function callRoute(
   switch (recovered.kind) {
     case "result":
       if (recovered.refreshed) api.logger.info(`${call.name}_refreshed`, {});
-      return mapOutcome(api, call, recovered.outcome);
+      return mapOutcome(api, call, await replayLost(api, call, args, caller, recovered));
     case "must_reregister":
       if (recovered.reason === "invalid_grant") clearTokens();
       api.logger.info(`${call.name}_must_reregister`, { cause: recovered.reason });
@@ -100,16 +101,39 @@ export async function callRoute(
   }
 }
 
+/**
+ * Asks once more, under the same tool call id, when the answer to a call sil replays was lost:
+ * sil may have acted on the first, and the agent re-calling would act twice. Not after a
+ * refresh, which already spent the second attempt.
+ */
+async function replayLost(
+  api: PluginAPI,
+  call: ShoppingCall,
+  args: Record<string, unknown>,
+  caller: Caller,
+  first: { outcome: ShoppingOutcome; refreshed: boolean },
+): Promise<ShoppingOutcome> {
+  if (call.replays !== true || first.refreshed || first.outcome.kind !== "retryable") {
+    return first.outcome;
+  }
+  const stored = readTokens();
+  if (stored === null) return first.outcome;
+  api.logger.info(`${call.name}_replayed`, {});
+  const replayed = await callShopping(getApiUrl(), stored.access_token, call, args, caller, 2);
+  // A token that lapsed in between proves nothing about the session: the first answer stands.
+  return replayed.kind === "unauthorized" ? first.outcome : replayed;
+}
+
 function mapOutcome(api: PluginAPI, call: ShoppingCall, outcome: ShoppingOutcome): CallResult {
   switch (outcome.kind) {
     case "ok":
       return { kind: "ok", body: outcome.body };
     case "invalid_request":
-      api.logger.info(`${call.name}_invalid_request`, {});
-      return refused(refusal("invalid_request", outcome.message));
+      api.logger.info(`${call.name}_invalid_request`, { code: outcome.refusal.code });
+      return refused(refusal(outcome.refusal));
     case "not_found":
-      api.logger.info(`${call.name}_not_found`, {});
-      return refused(refusal("not_found", outcome.message, call.recovery?.not_found));
+      api.logger.info(`${call.name}_not_found`, { code: outcome.refusal.code });
+      return refused(refusal(outcome.refusal, call.recovery?.not_found));
     case "forbidden":
       return refused(forbiddenResult(api, call.name, outcome.reason));
     case "retryable":
@@ -134,18 +158,17 @@ function notRegistered(tool: string): RefusalBody {
 }
 
 /**
- * A refusal the route made before it spent, surfaced VERBATIM: the message names the
- * offender in sil's own words, so it IS the agent's recourse and is never rewritten or
- * matched on here. Terminal but NOT fatal and NOT retryable — where a recovery exists it
- * is the next tool to call, never the same call again. An `invalid_request` never carries
- * one: a next call that fits one of its causes is a hint that misleads on the rest.
+ * A refusal the route made before it spent, surfaced VERBATIM: sil's code is the status, its
+ * message names the offender and its recovery is the next call — never rewritten or matched
+ * on here. Terminal but NOT retryable. The tool's own recovery stands in only where sil gave none.
  */
-function refusal(
-  status: "invalid_request" | "not_found",
-  message: string,
-  recovery?: string,
-): RefusalBody {
-  return { status, message, ...(recovery !== undefined ? { recovery } : {}) };
+function refusal(from: ApiRefusal, fallback?: string): RefusalBody {
+  const recovery = from.recovery ?? fallback;
+  return {
+    status: from.code,
+    message: from.message,
+    ...(recovery !== undefined ? { recovery } : {}),
+  };
 }
 
 /** Terminal: the session is dead — reached only after the shared refresh-and-retry

@@ -109,6 +109,7 @@ export const SHOPPING_TOOLS = [
     name: "shopping_feedback",
     method: "POST",
     path: "/user/feedback",
+    replays: true,
     label: "File the buyer's word for the people who build sil",
     description:
       "Files the buyer's complaint, request, suggestion or feedback for the people who build"

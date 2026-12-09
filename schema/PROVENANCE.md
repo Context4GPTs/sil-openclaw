@@ -1,7 +1,7 @@
 # Where these twenty-eight files come from
 
 Copied verbatim from `sil-services` `packages/schemas/schema/`, commit
-`c477f13a` (`goal/sil-answers-arrive-whole`, `dev` taken in). One request and one response artifact per
+`7786f1eb`. One request and one response artifact per
 `shopping_*` tool, plus `sil-whoami-*`; each is `JSON.stringify` of the TypeBox object the
 API serialises against.
 
