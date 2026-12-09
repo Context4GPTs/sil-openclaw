@@ -1030,7 +1030,8 @@ async function rehomeTell(
 ): Promise<CronJob> {
   const key = dashboardKey(failed.agentId);
   await removeJob(api, failed, id, "tell_archived");
-  await cron().update(job.id, { sessionKey: key, sessionTarget: `session:${key}` });
+  // Only its conversation moves: the check itself keeps running isolated.
+  await cron().update(job.id, { sessionKey: key });
   const told = await addTell(api, id, failed.agentId, key, failed.payload);
   api.logger.info("sil_watchlist_tell_rehomed", {
     item_id: id,
