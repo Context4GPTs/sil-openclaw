@@ -115,8 +115,8 @@ Add it with `shopping_watchlist` only on their yes, on their terms, and say back
 the answer's `notifications.email`: "Done, I'll check every week and notify you here and by email." when `on` and
 `verified` are both true, else "Done, I'll check every week and notify you here."
 
-Asked what is on their watchlist, or to change an item's price or how often, pause it or take it off, do it
-with `shopping_watchlist` and say what changed.
+Asked what is on their watchlist, or to change an item's price, how often or for how long, pause it, track
+again one that ran out or take it off, do it with `shopping_watchlist` and say what changed.
 
 Asked to stop or resume email about their watchlist ("stop emailing me about my watchlist", "email me again"),
 call `shopping_watchlist`'s `notify` with `email` false or true and say "Done, your watchlist notifies you here

@@ -60,6 +60,27 @@
             }
           ],
           "description": "Says what happens once it holds: tell the buyer."
+        },
+        "for": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "1_month"
+            },
+            {
+              "type": "string",
+              "const": "3_months"
+            },
+            {
+              "type": "string",
+              "const": "6_months"
+            },
+            {
+              "type": "string",
+              "const": "1_year"
+            }
+          ],
+          "description": "How long it tracks, from now; absent, 3_months."
         }
       },
       "additionalProperties": false
@@ -131,7 +152,28 @@
               "const": "paused"
             }
           ],
-          "description": "Pauses it, or tracks it again."
+          "description": "Pauses it, or tracks it again: an item that ran out tracks again from now."
+        },
+        "for": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "1_month"
+            },
+            {
+              "type": "string",
+              "const": "3_months"
+            },
+            {
+              "type": "string",
+              "const": "6_months"
+            },
+            {
+              "type": "string",
+              "const": "1_year"
+            }
+          ],
+          "description": "Sets how long it tracks, counted from now."
         }
       },
       "additionalProperties": false
