@@ -56,9 +56,10 @@ const TOLD_RETRY_MAX_MS = 3_600_000;
 /** The deferrals in a row, kept on the tell job so they outlive the gateway. */
 const DEFERRED = /^sil: told deferred (\d+)$/;
 /** The host's refusal of work in a conversation it archived (2026.11.3 `SessionWorkStartError`,
- * reason `archived`), whole, with the conversation it names; the run's error is the only place the
- * reason reaches a job. */
-const ARCHIVED = /^Session "([^"]+)" is archived\. Restore it before starting new work\.$/;
+ * reason `archived`), as the run keeps it: the error's name, then its message naming the
+ * conversation. The run's error is the only place the reason reaches a job. */
+const ARCHIVED =
+  /^SessionWorkStartError: Session "([^"]+)" is archived\. Restore it before starting new work\.$/;
 /** sil requests a check's run may make: the check, and at most one token refresh and its retry. */
 const CHECK_RUN_REQUESTS = 3;
 /** The scheduler's own calls in a check's run: the job list, the tell job's add and enqueue, a
