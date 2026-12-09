@@ -22,7 +22,8 @@
         "preference",
         "owned",
         "record",
-        "brief"
+        "brief",
+        "feedback"
       ],
       "properties": {
         "memory": {
@@ -54,6 +55,11 @@
           "type": "integer",
           "minimum": 0,
           "description": "Briefs removed."
+        },
+        "feedback": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Feedback the buyer filed, removed."
         }
       },
       "additionalProperties": false,

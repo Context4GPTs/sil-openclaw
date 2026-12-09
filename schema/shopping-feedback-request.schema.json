@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.sil.com/shopping-feedback-request.schema.json",
+  "title": "sil shopping_feedback — request",
+  "type": "object",
+  "required": [
+    "type",
+    "said",
+    "happened"
+  ],
+  "properties": {
+    "type": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "complaint"
+        },
+        {
+          "type": "string",
+          "const": "request"
+        },
+        {
+          "type": "string",
+          "const": "suggestion"
+        },
+        {
+          "type": "string",
+          "const": "feedback"
+        }
+      ],
+      "description": "Files it as what the buyer meant."
+    },
+    "said": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4000,
+      "description": "Quotes what the buyer said, in their language, without names, phone numbers, emails or card numbers."
+    },
+    "happened": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1000,
+      "description": "Says in a line or two what happened."
+    }
+  },
+  "additionalProperties": false
+}

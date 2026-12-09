@@ -1,4 +1,4 @@
-# Where these twenty-six files come from
+# Where these twenty-eight files come from
 
 Copied verbatim from `sil-services` `packages/schemas/schema/`, commit
 `c477f13a` (`goal/sil-answers-arrive-whole`, `dev` taken in). One request and one response artifact per

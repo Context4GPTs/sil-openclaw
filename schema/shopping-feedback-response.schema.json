@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.sil.com/shopping-feedback-response.schema.json",
+  "title": "sil shopping_feedback — response",
+  "type": "object",
+  "required": [
+    "status",
+    "filed"
+  ],
+  "properties": {
+    "status": {
+      "type": "string",
+      "const": "ok",
+      "description": "Reads the answer. Every other status arrives as an error body carrying recovery."
+    },
+    "filed": {
+      "type": "object",
+      "required": [
+        "id",
+        "type",
+        "state"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "description": "Names the item filed."
+        },
+        "type": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "complaint"
+            },
+            {
+              "type": "string",
+              "const": "request"
+            },
+            {
+              "type": "string",
+              "const": "suggestion"
+            },
+            {
+              "type": "string",
+              "const": "feedback"
+            }
+          ],
+          "description": "Reads what it was filed as."
+        },
+        "state": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "new"
+            },
+            {
+              "type": "string",
+              "const": "planned"
+            },
+            {
+              "type": "string",
+              "const": "done"
+            },
+            {
+              "type": "string",
+              "const": "wont"
+            }
+          ],
+          "description": "Reads where it stands: `new` once filed."
+        }
+      },
+      "additionalProperties": false,
+      "description": "Tells the buyer it was filed: only now, never before."
+    }
+  },
+  "additionalProperties": false
+}

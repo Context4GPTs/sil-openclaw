@@ -10,6 +10,13 @@ release (`clawhub package publish --changelog`). See [README](./README.md#releas
 
 ## [Unreleased]
 
+### Added
+
+- **`shopping_feedback`.** The buyer's complaint, request, suggestion or feedback is filed for the people who build
+  sil, 1:1 with `POST /user/feedback`: what they said, in their language, and a line on what happened. sil refuses
+  one holding an email, a phone number or a card number, and keeps nothing of it. The skill files it when the buyer
+  asks, and offers once when sil failed them.
+
 ### Removed
 
 - **The skill's line on a script's print.** Measured 30 November: aria opened 0 of 23 scripts with it, and a trial line

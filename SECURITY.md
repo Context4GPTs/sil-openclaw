@@ -33,7 +33,8 @@ The plugin talks to these hosts and no others:
 
 The `shopping_*` tools are read-only, except `shopping_brief_write` /
 `shopping_user_remember` / `shopping_user_forget` (write or erase the buyer's own brief
-and rows under their sil account). On a `401`, every sil call refreshes once and retries once. A second
+and rows under their sil account) and `shopping_feedback` (files the buyer's word for the people
+who build sil; sil refuses one holding an email, a phone number or a card number). On a `401`, every sil call refreshes once and retries once. A second
 `401` or a dead refresh token clears `tokens.json`.
 
 ### Filesystem and credentials
