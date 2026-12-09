@@ -75,6 +75,7 @@
  * node:fetch (global) only; no dependency.
  */
 
+import { refusalCodeOf, type RefusalCode } from "./artifacts.js";
 import { getWebUrl } from "./config.js";
 import { readTokens, writeTokens } from "./credentials.js";
 
@@ -146,7 +147,7 @@ export type IdentityOutcome =
 
 /** sil's own refusal body (contract §5): `code` is its `error`, the agent's status. */
 export interface ApiRefusal {
-  readonly code: string;
+  readonly code: RefusalCode;
   readonly message: string;
   readonly recovery?: string;
 }
@@ -723,7 +724,7 @@ function readApiRefusal(body: unknown): ApiRefusal {
   };
   const recovery = text("recovery");
   return {
-    code: text("error") ?? "invalid_request",
+    code: refusalCodeOf(text("error")),
     message: text("message") ?? "sil rejected this request and gave no reason.",
     ...(recovery !== undefined ? { recovery } : {}),
   };

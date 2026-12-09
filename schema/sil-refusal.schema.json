@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.sil.com/sil-refusal.schema.json",
+  "title": "sil refusal — every tool",
+  "type": "object",
+  "required": [
+    "error",
+    "message"
+  ],
+  "properties": {
+    "error": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "invalid_request"
+        },
+        {
+          "type": "string",
+          "const": "not_registered"
+        },
+        {
+          "type": "string",
+          "const": "must_reregister"
+        },
+        {
+          "type": "string",
+          "const": "forbidden"
+        },
+        {
+          "type": "string",
+          "const": "retryable"
+        },
+        {
+          "type": "string",
+          "const": "not_found"
+        },
+        {
+          "type": "string",
+          "const": "not_held"
+        },
+        {
+          "type": "string",
+          "const": "not_carried"
+        },
+        {
+          "type": "string",
+          "const": "not_a_leaf"
+        },
+        {
+          "type": "string",
+          "const": "full"
+        },
+        {
+          "type": "string",
+          "const": "unreadable"
+        },
+        {
+          "type": "string",
+          "const": "persistence_failed"
+        },
+        {
+          "type": "string",
+          "const": "personal_details"
+        }
+      ],
+      "description": "Names why it was refused: the status the agent reads."
+    },
+    "message": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Says what was refused and why."
+    },
+    "recovery": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Names what the agent does next."
+    }
+  }
+}

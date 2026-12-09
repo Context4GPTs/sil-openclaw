@@ -6,6 +6,7 @@
 
 import type { PluginAPI } from "openclaw/plugin-sdk/plugin-entry";
 
+import type { RefusalCode } from "./artifacts.js";
 import { getApiUrl } from "./config.js";
 import { clearTokens, readTokens } from "./credentials.js";
 import {
@@ -40,14 +41,9 @@ export interface ShoppingCall extends ShoppingRoute {
   readonly replays?: true;
 }
 
-/** The plugin's own status, or sil's refusal code as sil sent it (`personal_details`, `full`,
- * …), surfaced so a caller can log WHY without parsing the result it hands over unread. */
-export type RefusalStatus =
-  | "not_registered"
-  | "must_reregister"
-  | "forbidden"
-  | "retryable"
-  | ApiRefusal["code"];
+/** The contract's refusal code, surfaced so a caller can log WHY without parsing the result it
+ * hands over unread. */
+export type RefusalStatus = RefusalCode;
 
 export interface RefusalBody extends Record<string, unknown> {
   status: RefusalStatus;

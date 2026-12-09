@@ -22,7 +22,8 @@ release (`clawhub package publish --changelog`). See [README](./README.md#releas
 
 - **A refusal reaches the agent as sil sent it.** Every tool's refused call carries sil's own code as its `status`
   (`personal_details`, `not_carried`, `full`, …) and sil's `recovery` where it gives one; before, every refusal but a
-  404 arrived as `invalid_request` with no recovery.
+  404 arrived as `invalid_request` with no recovery. A status is always one of the contract's codes, read from
+  `schema/sil-refusal.schema.json`: a code outside them arrives as `invalid_request`.
 
 ### Removed
 
