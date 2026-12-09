@@ -28,7 +28,7 @@
           "const": "feedback"
         }
       ],
-      "description": "Files it as what the buyer meant."
+      "description": "complaint: something broke or went wrong; request: something sil can't do yet; suggestion: an idea to do it better; feedback: anything else."
     },
     "said": {
       "type": "string",

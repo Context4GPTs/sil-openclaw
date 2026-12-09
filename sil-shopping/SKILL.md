@@ -132,7 +132,8 @@ counts. To erase, say what goes, wait for their yes, `shopping_user_forget`.
 - Every answer carries a `status`. On anything but `ok`, say what happened and follow its `recovery`; never
   improvise one. `not_registered` goes to `sil_register`.
 - When the buyer asks you to tell the people who build sil something, file it with shopping_feedback that turn,
-  without asking first. When sil failed or answered wrong, or the buyer is frustrated with sil, offer once to file
-  it and file only on a yes; after a no, or when the answer gave them what they asked, don't offer.
+  without asking first. When sil failed or answered wrong, or the buyer pushes back on what sil can't do or is
+  frustrated with it, offer once to file it and file only on a yes; after a no, or when the answer gave them what
+  they asked, don't offer.
 - The tools may be deferred: find them with `tool_search` or by `shopping`/`sil` in `ALL_TOOLS` (the host
   may prefix them). If sil's tools are truly missing, `sil_doctor` names the fix.
