@@ -2,9 +2,9 @@
  * The buyer's watchlist. sil keeps each item (the variant, when, then, and whether the buyer was
  * told); this gateway keeps its cadence as one job per item, which calls `shopping_watchlist_check`
  * and nothing else. A check that holds has aria tell the buyer in the item's conversation, or in a
- * new one when the host has archived it; once the check's run is over, a step after it waits for
- * that turn and confirms the tell to sil, then
- * the job is turned off, kept with its cadence and conversation for Track again.
+ * new one when the host has archived it, which then becomes the item's; once the check's run is
+ * over, a step after it waits for that turn and confirms the tell to sil, then the job is turned
+ * off, kept with its cadence and conversation for Track again.
  */
 
 import { randomUUID } from "node:crypto";
@@ -27,7 +27,7 @@ import { artifact } from "../lib/artifacts.js";
 import { getStudioUrl } from "../lib/config.js";
 import { readHostVersion } from "../lib/host-wiring.js";
 import { runOf, type Run } from "../lib/run.js";
-import { DASHBOARD_KEY } from "../lib/session-key.js";
+import { DASHBOARD_KEY, dashboardKey } from "../lib/session-key.js";
 import { callRoute, type RefusalBody, type ShoppingCall } from "../lib/shopping-call.js";
 import { REQUEST_TIMEOUT_MS, type Caller } from "../lib/sil-client.js";
 import { jsonResult } from "../lib/tool-result.js";
@@ -55,9 +55,10 @@ const TOLD_RETRY_MS = 60_000;
 const TOLD_RETRY_MAX_MS = 3_600_000;
 /** The deferrals in a row, kept on the tell job so they outlive the gateway. */
 const DEFERRED = /^sil: told deferred (\d+)$/;
-/** The host's refusal of work in a conversation it archived (`SessionWorkStartError`, reason
- * `archived`); the run's error is the only place the reason reaches a job. */
-const ARCHIVED = /\bis archived\b/;
+/** The host's refusal of work in a conversation it archived (2026.11.3 `SessionWorkStartError`,
+ * reason `archived`), whole, with the conversation it names; the run's error is the only place the
+ * reason reaches a job. */
+const ARCHIVED = /^Session "([^"]+)" is archived\. Restore it before starting new work\.$/;
 /** sil requests a check's run may make: the check, and at most one token refresh and its retry. */
 const CHECK_RUN_REQUESTS = 3;
 /** The scheduler's own calls in a check's run: the job list, the tell job's add and enqueue, a
@@ -823,7 +824,7 @@ async function settleAfterRun(
   try {
     await jobOnceIdle(job.id, CHECK_PAYLOAD.timeoutSeconds * 1000, SETTLE_POLL_MS);
     const confirmed =
-      turn === undefined ? {} : await confirmTell(api, caller, item.id, turn.id);
+      turn === undefined ? {} : await confirmTell(api, caller, job, item.id, turn.id);
     // After the tell's wait the run's copy is stale (the buyer may have paused): sil's own answer
     // to the told, else a fresh read.
     const now = turn === undefined ? item : (confirmed.item ?? (await checkedItem(api, item.id)));
@@ -858,6 +859,7 @@ function syncedOf(id: string, checked: Checked): Synced {
 async function confirmTell(
   api: PluginAPI,
   caller: Caller,
+  job: CronJob,
   id: string,
   tellId: string,
   rehomed = false,
@@ -870,18 +872,24 @@ async function confirmTell(
     return {};
   }
   if (ran === undefined || ran.state?.lastRunStatus !== "ok") {
-    if (ran !== undefined && !rehomed && ARCHIVED.test(ran.state?.lastError ?? "")) {
-      const moved = await rehomeTell(api, ran, id);
-      return await confirmTell(api, caller, id, moved.id, true);
+    if (ran !== undefined && !rehomed && archivedConversation(ran)) {
+      let moved: CronJob;
+      try {
+        moved = await locked(id, () => rehomeTell(api, job, ran, id));
+      } catch (err) {
+        logFailure(api, "tell_rehome", err, id);
+        return {};
+      }
+      return await confirmTell(api, caller, job, id, moved.id, true);
     }
     const status = ran === undefined ? "gone" : (ran.state?.lastRunStatus ?? "running");
     api.logger.info("sil_watchlist_tell_unconfirmed", { item_id: id, job_id: tellId, status });
     return {};
   }
-  // The link is the conversation the buyer was told in: the item's own, or the one the tell moved to.
+  // The link is the conversation the buyer was told in: the item's, or the one the tell moved to.
   const told = await silTold(api, { action: "told", id, ...conversationUrl(ran) }, caller);
   // A description edited by hand reads as no deferrals: the backoff starts over, nothing fails.
-  const deferrals = Number(DEFERRED.exec(ran?.description ?? "")?.[1] ?? 0);
+  const deferrals = Number(DEFERRED.exec(ran.description ?? "")?.[1] ?? 0);
   if (told.kind === "ok") {
     // "failed" is the provider's permanent refusal, recorded once by sil: confirmed, nothing owed.
     const level = told.email === "failed" ? "warn" : "info";
@@ -1005,16 +1013,29 @@ async function scheduleTell(
   });
 }
 
-/** The same turn again, in a new conversation of the buyer's: the host refuses work in one it
- * archived, and a plugin cannot restore it. The failed job goes; the new conversation shows in
- * Studio's list as any the host makes. */
-async function rehomeTell(api: PluginAPI, failed: CronJob, id: string): Promise<CronJob> {
-  const key = `agent:${failed.agentId}:dashboard:${randomUUID()}`;
+/** Whether the tell's run was refused because its own conversation is archived. */
+function archivedConversation(ran: CronJob): boolean {
+  const key = ARCHIVED.exec(ran.state?.lastError ?? "")?.[1];
+  return key !== undefined && key === ran.sessionKey;
+}
+
+/** The same turn again, in a new conversation of the buyer's, which becomes the item's own: the
+ * host refuses work in one it archived, and a plugin cannot restore it. The failed job goes; the
+ * new conversation shows in Studio's list as any the host makes. */
+async function rehomeTell(
+  api: PluginAPI,
+  job: CronJob,
+  failed: CronJob,
+  id: string,
+): Promise<CronJob> {
+  const key = dashboardKey(failed.agentId);
   await removeJob(api, failed, id, "tell_archived");
+  await cron().update(job.id, { sessionKey: key, sessionTarget: `session:${key}` });
   const told = await addTell(api, id, failed.agentId, key, failed.payload);
   api.logger.info("sil_watchlist_tell_rehomed", {
     item_id: id,
-    job_id: told.id,
+    job_id: job.id,
+    tell_job_id: told.id,
     from: failed.sessionKey ?? null,
     to: key,
   });
