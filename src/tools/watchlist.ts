@@ -1,8 +1,9 @@
 /**
  * The buyer's watchlist. sil keeps each item (the variant, when, then, and whether the buyer was
  * told); this gateway keeps its cadence as one job per item, which calls `shopping_watchlist_check`
- * and nothing else. A check that holds has aria tell the buyer in the item's conversation; once
- * the check's run is over, a step after it waits for that turn and confirms the tell to sil, then
+ * and nothing else. A check that holds has aria tell the buyer in the item's conversation, or in a
+ * new one when the host has archived it; once the check's run is over, a step after it waits for
+ * that turn and confirms the tell to sil, then
  * the job is turned off, kept with its cadence and conversation for Track again.
  */
 
@@ -54,6 +55,9 @@ const TOLD_RETRY_MS = 60_000;
 const TOLD_RETRY_MAX_MS = 3_600_000;
 /** The deferrals in a row, kept on the tell job so they outlive the gateway. */
 const DEFERRED = /^sil: told deferred (\d+)$/;
+/** The host's refusal of work in a conversation it archived (`SessionWorkStartError`, reason
+ * `archived`); the run's error is the only place the reason reaches a job. */
+const ARCHIVED = /\bis archived\b/;
 /** sil requests a check's run may make: the check, and at most one token refresh and its retry. */
 const CHECK_RUN_REQUESTS = 3;
 /** The scheduler's own calls in a check's run: the job list, the tell job's add and enqueue, a
@@ -819,7 +823,7 @@ async function settleAfterRun(
   try {
     await jobOnceIdle(job.id, CHECK_PAYLOAD.timeoutSeconds * 1000, SETTLE_POLL_MS);
     const confirmed =
-      turn === undefined ? {} : await confirmTell(api, caller, job, item.id, turn.id);
+      turn === undefined ? {} : await confirmTell(api, caller, item.id, turn.id);
     // After the tell's wait the run's copy is stale (the buyer may have paused): sil's own answer
     // to the told, else a fresh read.
     const now = turn === undefined ? item : (confirmed.item ?? (await checkedItem(api, item.id)));
@@ -847,15 +851,16 @@ function syncedOf(id: string, checked: Checked): Synced {
 /**
  * Waits for the tell turn and confirms it to sil. Answers the item as sil's answer has it, when it
  * says, and, when sil defers the told (the mail provider failed), how long until the check runs
- * again. A turn not over, failed or skipped, a refusal, or a scheduler that throws, is logged and
- * left for the next run.
+ * again. A turn the host refused because its conversation is archived is given once more, in a
+ * new conversation. Any other turn not over, failed or skipped, a refusal, or a scheduler that
+ * throws, is logged and left for the next run.
  */
 async function confirmTell(
   api: PluginAPI,
   caller: Caller,
-  job: CronJob,
   id: string,
   tellId: string,
+  rehomed = false,
 ): Promise<{ item?: Synced; retryMs?: number }> {
   let ran: CronJob | undefined;
   try {
@@ -864,12 +869,17 @@ async function confirmTell(
     logFailure(api, "tell_wait", err, id);
     return {};
   }
-  const status = ran === undefined ? "gone" : (ran.state?.lastRunStatus ?? "running");
-  if (status !== "ok") {
+  if (ran === undefined || ran.state?.lastRunStatus !== "ok") {
+    if (ran !== undefined && !rehomed && ARCHIVED.test(ran.state?.lastError ?? "")) {
+      const moved = await rehomeTell(api, ran, id);
+      return await confirmTell(api, caller, id, moved.id, true);
+    }
+    const status = ran === undefined ? "gone" : (ran.state?.lastRunStatus ?? "running");
     api.logger.info("sil_watchlist_tell_unconfirmed", { item_id: id, job_id: tellId, status });
     return {};
   }
-  const told = await silTold(api, { action: "told", id, ...conversationUrl(job) }, caller);
+  // The link is the conversation the buyer was told in: the item's own, or the one the tell moved to.
+  const told = await silTold(api, { action: "told", id, ...conversationUrl(ran) }, caller);
   // A description edited by hand reads as no deferrals: the backoff starts over, nothing fails.
   const deferrals = Number(DEFERRED.exec(ran?.description ?? "")?.[1] ?? 0);
   if (told.kind === "ok") {
@@ -988,15 +998,46 @@ async function scheduleTell(
     throw new Error(`${CHECK_TOOL}: job ${job.id} names no conversation`);
   }
   const { message, toolsAllow } = tellTurn(checked);
+  return await addTell(api, id, job.agentId, job.sessionKey, {
+    kind: "agentTurn",
+    message,
+    toolsAllow,
+  });
+}
+
+/** The same turn again, in a new conversation of the buyer's: the host refuses work in one it
+ * archived, and a plugin cannot restore it. The failed job goes; the new conversation shows in
+ * Studio's list as any the host makes. */
+async function rehomeTell(api: PluginAPI, failed: CronJob, id: string): Promise<CronJob> {
+  const key = `agent:${failed.agentId}:dashboard:${randomUUID()}`;
+  await removeJob(api, failed, id, "tell_archived");
+  const told = await addTell(api, id, failed.agentId, key, failed.payload);
+  api.logger.info("sil_watchlist_tell_rehomed", {
+    item_id: id,
+    job_id: told.id,
+    from: failed.sessionKey ?? null,
+    to: key,
+  });
+  return told;
+}
+
+/** A tell job in `sessionKey`, due now and run now. */
+async function addTell(
+  api: PluginAPI,
+  id: string,
+  agentId: string,
+  sessionKey: string,
+  payload: CronPayload,
+): Promise<CronJob> {
   const scheduler = cron();
   const told = await scheduler.add({
     name: `${TELL_JOB}${id}`,
-    agentId: job.agentId,
+    agentId,
     // Due now, never later: a requested run borrows a future `at` and it would run again then.
     schedule: { kind: "at", at: new Date().toISOString() },
-    sessionTarget: `session:${job.sessionKey}`,
-    sessionKey: job.sessionKey,
-    payload: { kind: "agentTurn", message, toolsAllow },
+    sessionTarget: `session:${sessionKey}`,
+    sessionKey,
+    payload,
     delivery: { mode: "none" },
     failureAlert: false,
     // Kept after its run: its run state is what confirms the tell.

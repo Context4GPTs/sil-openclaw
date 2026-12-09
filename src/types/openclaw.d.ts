@@ -191,11 +191,12 @@ declare module "openclaw/plugin-sdk/plugin-entry" {
     id: string;
     enabled: boolean;
     /** `runningAtMs` while a run is in flight; `lastRunAtMs` and `lastRunStatus` once one has
-     * finished. */
+     * finished, with the error's message on an `error`. */
     state?: {
       runningAtMs?: number;
       lastRunAtMs?: number;
       lastRunStatus?: "ok" | "error" | "skipped";
+      lastError?: string;
     };
   }
 
