@@ -2,7 +2,7 @@
  * sil OpenClaw plugin — entry point.
  *
  * A UCP commerce plugin for sil. It registers its real tool groups — the account
- * tools (`sil_register`, `sil_whoami`, `sil_doctor`), the twelve `shopping_*`
+ * tools (`sil_register`, `sil_whoami`, `sil_doctor`), the thirteen `shopping_*`
  * catalog tools and the watchlist — so they load in an OpenClaw host.
  * The watchlist's service starts with the gateway, never here: `register()` is
  * strictly synchronous and opens nothing.

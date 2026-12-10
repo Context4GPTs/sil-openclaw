@@ -23,7 +23,8 @@
         "owned",
         "record",
         "brief",
-        "watchlist"
+        "watchlist",
+        "feedback"
       ],
       "properties": {
         "memory": {
@@ -60,6 +61,11 @@
           "type": "integer",
           "minimum": 0,
           "description": "Watchlist items removed."
+        },
+        "feedback": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Feedback the buyer filed, removed."
         }
       },
       "additionalProperties": false,
