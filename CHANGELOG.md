@@ -10,6 +10,8 @@ release (`clawhub package publish --changelog`). See [README](./README.md#releas
 
 ## [Unreleased]
 
+## [0.8.6] - 2026-12-10
+
 ### Added
 
 - **The buyer's watchlist.** One tool, `shopping_watchlist`, adds an item on the buyer's yes and their terms (a
