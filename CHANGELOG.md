@@ -10,6 +10,8 @@ release (`clawhub package publish --changelog`). See [README](./README.md#releas
 
 ## [Unreleased]
 
+## [0.8.9] - 2026-12-10
+
 ### Security
 
 - **A watchlist tell carries no catalog text.** The turn the gateway keeps for a found or ended item held the
