@@ -10,6 +10,14 @@ release (`clawhub package publish --changelog`). See [README](./README.md#releas
 
 ## [Unreleased]
 
+### Security
+
+- **A watchlist tell carries no catalog text.** The turn the gateway keeps for a found or ended item held the
+  product's and variant's names, the address and the variant id as sil sent them: text from shop pages, written into
+  an instruction. It now holds only the item's id, checked as a uuid, and the price and day, checked as money and a
+  date; aria reads the names, the address and the shop through `shopping_watchlist` list and her product and offers
+  calls. A value that fails its check schedules no turn.
+
 ## [0.8.8] - 2026-12-10
 
 ### Added
