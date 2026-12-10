@@ -10,6 +10,30 @@ release (`clawhub package publish --changelog`). See [README](./README.md#releas
 
 ## [Unreleased]
 
+## [0.8.6] - 2026-12-10
+
+### Added
+
+- **The buyer's watchlist.** One tool, `shopping_watchlist`, adds an item on the buyer's yes and their terms (a
+  variant, when it can be ordered to their address at or below a price, how often, for how long), lists, changes,
+  pauses, resumes, tracks again, removes, and turns their watchlist email off and on. The skill's section "Their
+  watchlist": aria offers it only when her pick is unavailable to the buyer or over their price, with how often she
+  can check and "for three months or as long as you say"; she says back in one line what she added and where they
+  hear, here or here and by email.
+- **A job per item, quiet when nothing holds.** A plugin service keeps one gateway job per item at its cadence
+  (every hour, day or week). The job can call one hidden tool, `shopping_watchlist_check`, and nothing else; a run
+  whose condition does not hold says nothing and runs no model. The first run that holds tells once, in the
+  conversation the item came from, with the card, the price, the shop, the day sil read it and the Order link; when
+  the gateway has archived that conversation, in a new one. sil is told the tell landed and sends the email.
+- **Studio's watchlist.** `sil.call` runs the watchlist for a paired screen with the host's granted scopes;
+  `sil.screen` says what the screen may do; `plugin.sil.watchlist` broadcasts every change so each device shows the
+  same list. A `studio_url` setting (or `STUDIO_URL`) gives the email its link to the conversation.
+
+### Changed
+
+- **The host floor is OpenClaw 2026.11.3**, for the jobs' tool limit and the plugin service.
+- Every answer from sil is checked against the schema it ships, and a tool text answers in one or two sentences.
+
 ### Removed
 
 - **The skill's line on a script's print.** Measured 30 November: aria opened 0 of 23 scripts with it, and a trial line
