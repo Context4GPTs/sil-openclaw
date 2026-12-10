@@ -1,0 +1,188 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.sil.com/shopping-watchlist-check-response.schema.json",
+  "title": "sil shopping_watchlist_check — response",
+  "type": "object",
+  "required": [
+    "status",
+    "holds",
+    "state",
+    "variant",
+    "when"
+  ],
+  "properties": {
+    "status": {
+      "type": "string",
+      "const": "ok",
+      "description": "Reads the answer. Every other status arrives as an error body carrying recovery."
+    },
+    "holds": {
+      "type": "boolean",
+      "description": "Says it can be ordered on `offer`: true while found and the buyer not yet told."
+    },
+    "state": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "tracking"
+        },
+        {
+          "type": "string",
+          "const": "paused"
+        },
+        {
+          "type": "string",
+          "const": "found"
+        },
+        {
+          "type": "string",
+          "const": "ended"
+        }
+      ],
+      "description": "Reads the item’s state after this check."
+    },
+    "ended": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "variant_gone"
+        },
+        {
+          "type": "string",
+          "const": "expired"
+        },
+        {
+          "type": "string",
+          "const": "address_gone"
+        }
+      ],
+      "description": "Says why it ended."
+    },
+    "told": {
+      "type": "boolean",
+      "description": "Says, once found or ended, whether the tell is done, email included: false, tell them."
+    },
+    "variant": {
+      "type": "object",
+      "required": [
+        "id",
+        "product_id",
+        "product"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "description": "Names the variant."
+        },
+        "product_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "description": "Names its product."
+        },
+        "product": {
+          "type": "string",
+          "description": "Names the product."
+        },
+        "label": {
+          "type": "string",
+          "description": "Names the variant, before the product: “Alpine Lagoon”."
+        },
+        "image": {
+          "type": "string",
+          "description": "Shows it, at card size."
+        }
+      },
+      "additionalProperties": false,
+      "description": "The variant the item is for."
+    },
+    "when": {
+      "type": "object",
+      "properties": {
+        "ship_to": {
+          "type": "string",
+          "description": "Names the address it must ship to; absent once it is gone."
+        },
+        "at_most": {
+          "type": "object",
+          "required": [
+            "amount",
+            "currency"
+          ],
+          "properties": {
+            "amount": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991,
+              "description": "The amount in the currency’s minor unit (cents): €130 is 13000."
+            },
+            "currency": {
+              "type": "string",
+              "pattern": "^[A-Z]{3}$",
+              "minLength": 3,
+              "maxLength": 3,
+              "description": "In this currency."
+            }
+          },
+          "additionalProperties": false,
+          "description": "Names the price it must be at or below."
+        }
+      },
+      "additionalProperties": false,
+      "description": "Holds once a shop sil knows delivers there has it in stock or on backorder, within the price."
+    },
+    "offer": {
+      "type": "object",
+      "required": [
+        "seller",
+        "price",
+        "url",
+        "read_on"
+      ],
+      "properties": {
+        "seller": {
+          "type": "string",
+          "description": "Names the shop."
+        },
+        "price": {
+          "type": "object",
+          "required": [
+            "amount",
+            "currency"
+          ],
+          "properties": {
+            "amount": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991,
+              "description": "The amount in the currency’s minor unit (cents): €130 is 13000."
+            },
+            "currency": {
+              "type": "string",
+              "pattern": "^[A-Z]{3}$",
+              "minLength": 3,
+              "maxLength": 3,
+              "description": "In this currency."
+            }
+          },
+          "additionalProperties": false,
+          "description": "Quotes its price."
+        },
+        "url": {
+          "type": "string",
+          "description": "Hands the buyer the shop’s page to order on."
+        },
+        "read_on": {
+          "type": "string",
+          "format": "date",
+          "description": "Says the day sil read the price."
+        }
+      },
+      "additionalProperties": false,
+      "description": "One shop’s offer, as sil read it."
+    }
+  },
+  "additionalProperties": false
+}

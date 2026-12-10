@@ -1,7 +1,8 @@
-# Where these twenty-nine files come from
+# Where these thirty-five files come from
 
 Copied verbatim from `sil-services` `packages/schemas/schema/`, commit
-`bed4de36`. One request and one response artifact per `shopping_*` tool, plus
+`035ce062` (`merge/hears-dev`, dev into `goal/sil-hears-the-buyer`). One request and one
+response artifact per sil-api route a tool calls (`shopping_watchlist` calls three), plus
 `sil-whoami-*` and `sil-refusal`, the refusal every tool shares; each is
 `JSON.stringify` of the TypeBox object the API serialises against.
 
