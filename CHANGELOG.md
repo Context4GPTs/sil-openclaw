@@ -10,6 +10,15 @@ release (`clawhub package publish --changelog`). See [README](./README.md#releas
 
 ## [Unreleased]
 
+## [0.8.7] - 2026-12-10
+
+### Fixed
+
+- **A forget from a screen needs write access.** `sil.call` ran `shopping_user_forget`, which erases what sil keeps
+  about the buyer, for any paired device, while the host checks only `operator.read` before the method runs. Now a
+  device paired without `operator.write` is refused, as it is for a watchlist change; a list and every read stay open
+  to it. ClawHub's scan of 0.8.6 named the gap.
+
 ## [0.8.6] - 2026-12-10
 
 ### Added

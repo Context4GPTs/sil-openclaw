@@ -2,8 +2,8 @@
  * What the plugin answers a paired screen (contract §4): `sil.answer` reads back an answer
  * the agent got; `sil.call` runs a read, a forget or a watchlist action as the signed-in
  * buyer. Not tools: they never reach the model. The host checks `operator.read` before either
- * handler runs; the plugin checks the one thing it cannot — that the sil account signed in
- * owns the answer.
+ * handler runs; the plugin checks what it cannot — that the sil account signed in owns the
+ * answer, and that a call which changes anything comes from a device paired with write.
  */
 
 import { randomUUID } from "node:crypto";
@@ -26,8 +26,13 @@ export const ANSWER_METHOD = "sil.answer";
 export const CALL_METHOD = "sil.call";
 export const SCREEN_METHOD = "sil.screen";
 const WHOAMI_TOOL = "sil_whoami";
-/** What lets a device change the watchlist: the host's write scope, or admin above it. */
+/** What lets a device change anything the buyer keeps: the host's write scope, or admin above it. */
 const WRITE_SCOPES: ReadonlySet<string> = new Set(["operator.write", "operator.admin"]);
+const READ_ONLY_DEVICE = "This device can only read: pair it with write access to change anything.";
+
+function mayWrite(scopes: readonly string[]): boolean {
+  return scopes.some((scope) => WRITE_SCOPES.has(scope));
+}
 
 /** Unknown ≡ expired ≡ another account's ≡ signed out: one body, and never a method error,
  * which a screen reads as a transport fault and retries forever. */
@@ -192,6 +197,10 @@ async function answerCall(
 ): Promise<StatusBody> {
   switch (parsed.kind) {
     case "route":
+      // A forget erases what sil keeps: the one route here that changes state.
+      if (parsed.route.name === "shopping_user_forget" && !mayWrite(scopes)) {
+        return refusedWith(READ_ONLY_DEVICE).answer;
+      }
       return (await callRoute(api, parsed.route, parsed.body, caller)).body;
     case "whoami":
       return await readWhoami(api, caller);
@@ -212,12 +221,7 @@ function watchlistGate(
   parsed: { body: Record<string, unknown>; sessionKey: string | undefined },
   scopes: readonly string[],
 ): { kind: "go"; origin: OriginSource } | { kind: "refused"; answer: RefusalBody } {
-  const writes = parsed.body["action"] !== "list";
-  if (writes && !scopes.some((scope) => WRITE_SCOPES.has(scope))) {
-    return refusedWith(
-      "This device can only read the watchlist: pair it with write access to change it.",
-    );
-  }
+  if (parsed.body["action"] !== "list" && !mayWrite(scopes)) return refusedWith(READ_ONLY_DEVICE);
   // Studio sends the conversation it shows on every call; it is read only if a job is made.
   return { kind: "go", origin: () => screenOrigin(api, parsed.sessionKey) };
 }
