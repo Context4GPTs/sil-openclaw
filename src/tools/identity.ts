@@ -229,7 +229,11 @@ function identityBody(
       return { status: "ok", ...outcome.identity };
     case "invalid_request":
       api.logger.info("sil_whoami_invalid_request", {});
-      return { status: "invalid_request", message: outcome.message };
+      return {
+        status: outcome.refusal.code,
+        message: outcome.refusal.message,
+        ...(outcome.refusal.recovery !== undefined ? { recovery: outcome.refusal.recovery } : {}),
+      };
     case "forbidden":
       // A token that maps to no account is structurally dead, so clear it or the
       // sil_register recovery answers `already_registered` and strands the buyer.

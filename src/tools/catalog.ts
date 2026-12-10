@@ -1,5 +1,5 @@
 /**
- * The twelve `shopping_*` tools, 1:1 with the sil-api user, brief and catalog routes.
+ * The thirteen `shopping_*` tools, 1:1 with the sil-api user, brief and catalog routes.
  * Bodies cross verbatim: sil's answer is the agent's answer, and the screen's.
  */
 
@@ -103,6 +103,18 @@ export const SHOPPING_TOOLS = [
     description:
       "Erase what sil keeps, only after saying what goes and the buyer saying yes: \"forget"
       + " that\" is its row's `ids`, \"forget everything\" is `all: true`.",
+  },
+  {
+    name: "shopping_feedback",
+    method: "POST",
+    path: "/user/feedback",
+    replays: true,
+    label: "File the buyer's word for the people who build sil",
+    description:
+      "Files the buyer's complaint, request, suggestion or feedback for the people who build"
+      + " sil. `said` is what the buyer said, in their language, without names, phone numbers,"
+      + " emails or card numbers; `happened` is a line on what happened. Tell the buyer it was"
+      + " filed only after this answers ok.",
   },
   {
     name: "shopping_brief_write",
@@ -251,11 +263,11 @@ export const SHOPPING_TOOLS = [
   },
 ] as const satisfies readonly ShoppingTool[];
 
-/** The twelve names, as a literal union, so a one-per-tool table must cover them all. */
+/** The thirteen names, as a literal union, so a one-per-tool table must cover them all. */
 export type ShoppingToolName = (typeof SHOPPING_TOOLS)[number]["name"];
 
 /**
- * Registers the twelve, reading each request artifact off disk eagerly: an unreadable
+ * Registers the thirteen, reading each request artifact off disk eagerly: an unreadable
  * artifact is a broken build and should fail at load. Each tool is a factory because the
  * host hands the conversation and model only to a factory, once per agent run.
  */

@@ -80,7 +80,7 @@ Whatever you ask to buy, your agent:
 
 ## Tools
 
-Fifteen tools. The twelve the shopping loop calls are named `shopping_*` — for what
+Sixteen tools. The thirteen the shopping loop calls are named `shopping_*` — for what
 they do for you — and the three account tools keep the `sil_` name. Your agent calls them
 for you; you just say what you want.
 
@@ -99,6 +99,7 @@ for you; you just say what you want.
 | `shopping_user_read` | Everything sil keeps about you — what you told it, your measurements and preferences, what you own — each with what it gives you back. |
 | `shopping_user_remember` | Keep what lasts, in the turn you say it, with "forget that" as the undo. |
 | `shopping_user_forget` | Erase rows you name, or everything, on your word. |
+| `shopping_feedback` | File your complaint, request, suggestion or feedback for the people who build sil, without your personal details. |
 | `shopping_brief_write` | Open a brief for a buy with requirements, or update one: a title, what you are after in your own words, specs by domain, decisions and the end of the job. |
 | `shopping_brief_read` | With no arguments, your shopping jobs, newest first. With an `id`, that whole brief. |
 

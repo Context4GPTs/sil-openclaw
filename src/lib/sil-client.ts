@@ -43,9 +43,10 @@
  *     any other 4xx                                       → invalid_request (sil's message)
  *     5xx / network / abort                               → retryable
  *
- * Shopping routes: 404 → not_found; 408/429 → retryable; 409 `retryable` → retryable with
- * sil's message (read again, then retry); any other 4xx but 401/403 → invalid_request,
- * carrying sil's message: sil refused THIS request, so it is not retried.
+ * Shopping routes: 404 → not_found; 408/429 → retryable; 409 `retryable` → retryable (read
+ * again, then retry); any other 4xx but 401/403 → invalid_request: sil refused THIS request,
+ * so it is not retried. Every 4xx but 408/429 carries sil's refusal whole — its code, message
+ * and recovery.
  *
  * THE SHOPPING WIRE IS NOT MIRRORED HERE. Each tool's request shape is the committed
  * artifact under `schema/`, registered as the tool's own `parameters`; each 200 body is
@@ -75,6 +76,7 @@
  * node:fetch (global) only; no dependency.
  */
 
+import { refusalCodeOf, type RefusalCode } from "./refusal-codes.js";
 import { getWebUrl } from "./config.js";
 import { readTokens, writeTokens } from "./credentials.js";
 
@@ -139,10 +141,17 @@ export interface Identity {
  */
 export type IdentityOutcome =
   | { kind: "ok"; identity: Identity }
-  | { kind: "invalid_request"; message: string }
+  | { kind: "invalid_request"; refusal: ApiRefusal }
   | { kind: "unauthorized" }
   | { kind: "forbidden"; reason: string }
   | { kind: "retryable" };
+
+/** sil's own refusal body (contract §5): `code` is its `error`, the agent's status. */
+export interface ApiRefusal {
+  readonly code: RefusalCode;
+  readonly message: string;
+  readonly recovery?: string;
+}
 
 /**
  * One shopping route, as the tool table declares it. A `:name` segment in `path` is
@@ -166,9 +175,9 @@ export type ShoppingOutcome =
   | { kind: "ok"; body: OkBody }
   | { kind: "unauthorized" }
   | { kind: "forbidden"; reason: string }
-  | { kind: "invalid_request"; message: string }
-  | { kind: "not_found"; message: string }
-  | { kind: "retryable"; source?: string; detail?: string; message?: string };
+  | { kind: "invalid_request"; refusal: ApiRefusal }
+  | { kind: "not_found"; refusal: ApiRefusal }
+  | { kind: "retryable"; source?: string; detail?: string; refusal?: ApiRefusal };
 
 /**
  * Classify a shopping response. One classifier for all ten routes — the contract
@@ -183,15 +192,13 @@ export type ShoppingOutcome =
 function classifyShoppingResponse(status: number, body: unknown): ShoppingOutcome {
   if (status === 401) return { kind: "unauthorized" };
   if (status === 403) return { kind: "forbidden", reason: extractForbiddenReason(body) };
-  if (status === 404) return { kind: "not_found", message: extractApiError(body).message };
+  if (status === 404) return { kind: "not_found", refusal: readApiRefusal(body) };
   if (status === 408 || status === 429) return retryableFromBody(body);
+  const refusal = readApiRefusal(body);
   // A 409 sil names `retryable` (a write that raced another) passes once read again.
-  const refusal = extractApiError(body);
-  if (status === 409 && refusal.error === "retryable") {
-    return { kind: "retryable", message: refusal.message };
-  }
+  if (status === 409 && refusal.code === "retryable") return { kind: "retryable", refusal };
   // 400, 409 `full`, 410 retired, 426 plugin too old: the same call again cannot pass.
-  if (status >= 400 && status < 500) return { kind: "invalid_request", message: refusal.message };
+  if (status >= 400 && status < 500) return { kind: "invalid_request", refusal };
   if (status !== 200) return retryableFromBody(body);
 
   const envelope = asRecord(body);
@@ -289,7 +296,7 @@ export function classifyIdentityResponse(status: number, body: unknown): Identit
   if (status === 403) return { kind: "forbidden", reason: extractForbiddenReason(body) };
   if (status === 408 || status === 429) return { kind: "retryable" };
   if (status >= 400 && status < 500) {
-    return { kind: "invalid_request", message: extractApiError(body).message };
+    return { kind: "invalid_request", refusal: readApiRefusal(body) };
   }
   if (status !== 200) return { kind: "retryable" };
 
@@ -387,10 +394,13 @@ export async function callShopping(
   if (typeof path !== "string") {
     return {
       kind: "invalid_request",
-      message:
-        `\`${path.missing}\` is required and must be a string. Nothing was sent to sil:`
-        + ` it names a path SEGMENT, so an empty one would call a different route and`
-        + ` sil would answer about that route instead of about your request.`,
+      refusal: {
+        code: "invalid_request",
+        message:
+          `\`${path.missing}\` is required and must be a string. Nothing was sent to sil:`
+          + ` it names a path SEGMENT, so an empty one would call a different route and`
+          + ` sil would answer about that route instead of about your request.`,
+      },
     };
   }
 
@@ -709,21 +719,19 @@ function retryableFromBody(body: unknown): { kind: "retryable"; source?: string;
   return { kind: "retryable", source, detail };
 }
 
-/** Pull sil-api's structured `{ error, message }` out of a refusal body, verbatim.
- * Every v0 route names the offender in its own message by design, so the message
- * is the agent's whole recourse and is never rewritten here — the defaults only
- * cover a body that carried neither field, so the agent gets a sentence rather
- * than `undefined`. */
-function extractApiError(body: unknown): { error: string; message: string } {
+/** sil-api's refusal, verbatim: its message names the offender and its recovery is the next
+ * call, so neither is rewritten here. The defaults cover only a body that carried none. */
+function readApiRefusal(body: unknown): ApiRefusal {
   const obj = asRecord(body);
-  const error = obj?.["error"];
-  const message = obj?.["message"];
+  const text = (key: string): string | undefined => {
+    const value = obj?.[key];
+    return typeof value === "string" && value.length > 0 ? value : undefined;
+  };
+  const recovery = text("recovery");
   return {
-    error: typeof error === "string" && error.length > 0 ? error : "invalid_request",
-    message:
-      typeof message === "string" && message.length > 0
-        ? message
-        : "sil rejected this request and gave no reason.",
+    code: refusalCodeOf(text("error")),
+    message: text("message") ?? "sil rejected this request and gave no reason.",
+    ...(recovery !== undefined ? { recovery } : {}),
   };
 }
 

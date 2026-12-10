@@ -10,6 +10,21 @@ release (`clawhub package publish --changelog`). See [README](./README.md#releas
 
 ## [Unreleased]
 
+### Added
+
+- **`shopping_feedback`.** The buyer's complaint, request, suggestion or feedback is filed for the people who build
+  sil, 1:1 with `POST /user/feedback`: what they said, in their language, and a line on what happened. sil refuses
+  one holding an email, a phone number or a card number, and keeps nothing of it. The skill files it when the buyer
+  asks, and offers once when sil failed them. An answer lost on the way is asked for once more under the same tool
+  call, and sil answers that with the item it already filed, never a second one.
+
+### Changed
+
+- **A refusal reaches the agent as sil sent it.** Every tool's refused call carries sil's own code as its `status`
+  (`personal_details`, `not_carried`, `full`, …) and sil's `recovery` where it gives one; before, every refusal but a
+  404 arrived as `invalid_request` with no recovery. A status is always one of the contract's codes, read from
+  `schema/sil-refusal.schema.json`: a code outside them arrives as `invalid_request`.
+
 ## [0.8.7] - 2026-12-10
 
 ### Fixed
