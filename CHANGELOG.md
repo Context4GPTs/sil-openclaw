@@ -10,6 +10,8 @@ release (`clawhub package publish --changelog`). See [README](./README.md#releas
 
 ## [Unreleased]
 
+## [0.8.7] - 2026-12-10
+
 ### Fixed
 
 - **A forget from a screen needs write access.** `sil.call` ran `shopping_user_forget`, which erases what sil keeps
