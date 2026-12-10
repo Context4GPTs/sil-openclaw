@@ -10,6 +10,8 @@ release (`clawhub package publish --changelog`). See [README](./README.md#releas
 
 ## [Unreleased]
 
+## [0.8.8] - 2026-12-10
+
 ### Added
 
 - **`shopping_feedback`.** The buyer's complaint, request, suggestion or feedback is filed for the people who build
