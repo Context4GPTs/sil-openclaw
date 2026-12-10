@@ -3,17 +3,16 @@
  * Bodies cross verbatim: sil's answer is the agent's answer, and the screen's.
  */
 
-import { randomUUID } from "node:crypto";
-
 import type { PluginAPI, ToolDefinition } from "openclaw/plugin-sdk/plugin-entry";
 
 import { keepAnswer } from "../lib/answers.js";
 import { requestSchema } from "../lib/artifacts.js";
 import { readHostVersion, wiringAdvisoryBlocks } from "../lib/host-wiring.js";
 import { DOMAIN_GET_ROUTE, callRoute, type ShoppingCall } from "../lib/shopping-call.js";
-import type { Caller } from "../lib/sil-client.js";
+import { runOf, type Run } from "../lib/run.js";
 import { jsonResult } from "../lib/tool-result.js";
 import { readInstalledVersion } from "../lib/version-advisory.js";
+import { reconcileWatchlistJobs } from "./watchlist.js";
 
 interface ShoppingTool extends ShoppingCall {
   readonly label: string;
@@ -272,38 +271,6 @@ export function registerCatalogTools(api: PluginAPI): void {
   }
 }
 
-/** sil's record reads a `none/` model as no agent turn — `tools.invoke` runs a tool outside one,
- * handing over no model and, at most, the host's own session key (`main`), never a turn's. */
-const NO_TURN_MODEL = "none/sil-openclaw";
-
-export interface Run {
-  readonly caller: Omit<Caller, "toolCallId">;
-  /** The turn's conversation; absent off-turn, so the screen never follows an off-turn call. */
-  readonly conversation: string | undefined;
-}
-
-/** Who is calling, as the host hands it to a tool factory once per agent run. */
-export function runOf(
-  ctx: { activeModel?: { provider?: string; modelId?: string }; sessionId?: string },
-  pluginVersion: string,
-  openclawVersion: string | undefined,
-): Run {
-  const { provider, modelId } = ctx.activeModel ?? {};
-  // sil reads a `studio/` model whole: that name is the screen's alone, whatever a gateway calls its provider.
-  const named = provider === "studio" ? "agent-studio" : provider;
-  const model = named && modelId ? `${named}/${modelId}` : undefined;
-  const conversation = model !== undefined ? ctx.sessionId || undefined : undefined;
-  return {
-    caller: {
-      pluginVersion,
-      ...(openclawVersion !== undefined ? { openclawVersion } : {}),
-      sessionId: conversation ?? randomUUID(),
-      model: model ?? NO_TURN_MODEL,
-    },
-    conversation,
-  };
-}
-
 function defineTool(
   api: PluginAPI,
   tool: ShoppingTool,
@@ -318,6 +285,10 @@ function defineTool(
     async execute(callId, params) {
       const called = await callRoute(api, tool, params, { ...run.caller, toolCallId: callId });
       if (called.kind === "refused") return jsonResult(called.body);
+      // sil took the watchlist with everything else: its jobs on this gateway go too.
+      if (tool.name === "shopping_user_forget" && params["all"] === true) {
+        await reconcileWatchlistJobs(api);
+      }
       keepAnswer(api, callId, run.conversation, called.body);
       // The advisory rides its own block: nothing of ours may sit beside the body's keys.
       return jsonResult(called.body, ...wiringAdvisoryBlocks(api));

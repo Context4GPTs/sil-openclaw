@@ -14,7 +14,6 @@ import {
 } from "../lib/credentials.js";
 import { readHostVersion, wiringAdvisories, wiringAdvisoryBlocks } from "../lib/host-wiring.js";
 import { readInstalledVersion } from "../lib/version-advisory.js";
-import { runOf } from "./catalog.js";
 import { deriveChallenge, newSessionId, newVerifier } from "../lib/pkce.js";
 import {
   POLL_DEADLINE_MS,
@@ -27,10 +26,13 @@ import {
   fetchIdentity,
   refreshAndRetryOnce,
   stripTrailingSlash,
+  type Caller,
   type ClaimOutcome,
   type IdentityOutcome,
 } from "../lib/sil-client.js";
+import type { StatusBody } from "../lib/shopping-call.js";
 import { jsonResult } from "../lib/tool-result.js";
+import { runOf } from "../lib/run.js";
 
 export function registerIdentityTools(api: PluginAPI): void {
   registerRegister(api);
@@ -147,79 +149,87 @@ function registerWhoami(api: PluginAPI): void {
         + " session is past refreshing, the result names the recovery (sil_register).",
       parameters: Type.Object({}),
       async execute(callId: string) {
-        // 1 — no tokens on disk is the SAME state for a never-registered buyer and
-        // for one whose token write failed in this process, so the in-process marker
-        // is the only thing that tells the two apart.
-        const stored = readTokens();
-        if (stored === null) {
-          const failure = getPersistFailure();
-          return failure !== null ? persistenceFailed(failure) : notRegistered();
-        }
-
-        // A staging/self-host web origin is legitimate, so it is warned
-        // about, never rejected — a wrong one is then diagnosable before anything 404s.
-        const webOrigin = getWebUrl();
-        const webOriginSource = getWebUrlSource();
-        if (webOriginSource !== "default") {
-          api.logger.warn("sil_whoami_web_origin_override", {
-            web_origin: webOrigin,
-            web_origin_source: webOriginSource,
-          });
-        }
-
-        // 2 — read identity; on a 401 refresh-and-retry ONCE, shared with every
-        // `shopping_*` call so the recovery cannot drift between tools.
-        const caller = { ...run.caller, toolCallId: callId };
-        const first = await fetchIdentity(getApiUrl(), stored.access_token, caller, 1);
-        const recovered = await refreshAndRetryOnce(
-          first,
-          (o): boolean => o.kind === "unauthorized",
-          (accessToken) => fetchIdentity(getApiUrl(), accessToken, caller, 2),
-        );
-        switch (recovered.kind) {
-          case "result":
-            // Logs-only, never a payload field: a session thrashing through silent
-            // 401 recoveries is invisible otherwise.
-            if (recovered.refreshed) api.logger.info("sil_whoami_refreshed", {});
-            return identityOutcomeToResult(api, recovered.outcome, (body) =>
-              keepAnswer(api, callId, run.conversation, body),
-            );
-          case "must_reregister":
-            // Clear the known-dead pair so its stale presence cannot block the
-            // sil_register recovery; an empty re-read has nothing to clear.
-            if (recovered.reason === "invalid_grant") clearTokens();
-            api.logger.info("sil_whoami_must_reregister", { cause: recovered.reason });
-            return mustReregister();
-          case "second_unauthorized":
-            // A freshly-rotated token STILL rejected is structurally dead — terminal,
-            // never another refresh. Clear the dead pair.
-            clearTokens();
-            api.logger.info("sil_whoami_must_reregister", { cause: "retry_unauthorized" });
-            return mustReregister();
-          case "retryable":
-            api.logger.info("sil_whoami_refresh_retryable", {});
-            return transient();
-        }
+        const body = await readWhoami(api, { ...run.caller, toolCallId: callId });
+        if (body["status"] !== "ok") return jsonResult(body);
+        keepAnswer(api, callId, run.conversation, body);
+        return jsonResult(body, ...wiringAdvisoryBlocks(api));
       },
     };
   }, { name: "sil_whoami" });
 }
 
-/** Map a non-401 identity outcome to the agent-facing result. */
-function identityOutcomeToResult(
+/** The signed-in buyer's identity, or the refusal naming its recovery: one read for the
+ * agent's tool and the buyer's screen alike. */
+export async function readWhoami(
+  api: PluginAPI,
+  caller: Caller,
+): Promise<StatusBody> {
+  // 1 — no tokens on disk is the SAME state for a never-registered buyer and
+  // for one whose token write failed in this process, so the in-process marker
+  // is the only thing that tells the two apart.
+  const stored = readTokens();
+  if (stored === null) {
+    const failure = getPersistFailure();
+    return failure !== null ? persistenceFailed(failure) : notRegistered();
+  }
+
+  // A staging/self-host web origin is legitimate, so it is warned about once a process,
+  // never rejected — a wrong one is then diagnosable before anything 404s.
+  const webOriginSource = getWebUrlSource();
+  if (webOriginSource !== "default" && !webOriginWarned) {
+    webOriginWarned = true;
+    api.logger.warn("sil_whoami_web_origin_override", {
+      web_origin: getWebUrl(),
+      web_origin_source: webOriginSource,
+    });
+  }
+
+  // 2 — read identity; on a 401 refresh-and-retry ONCE, shared with every
+  // `shopping_*` call so the recovery cannot drift between tools.
+  const first = await fetchIdentity(getApiUrl(), stored.access_token, caller, 1);
+  const recovered = await refreshAndRetryOnce(
+    first,
+    (o): boolean => o.kind === "unauthorized",
+    (accessToken) => fetchIdentity(getApiUrl(), accessToken, caller, 2),
+  );
+  switch (recovered.kind) {
+    case "result":
+      // Logs-only, never a payload field: a session thrashing through silent
+      // 401 recoveries is invisible otherwise.
+      if (recovered.refreshed) api.logger.info("sil_whoami_refreshed", {});
+      return identityBody(api, recovered.outcome);
+    case "must_reregister":
+      // Clear the known-dead pair so its stale presence cannot block the
+      // sil_register recovery; an empty re-read has nothing to clear.
+      if (recovered.reason === "invalid_grant") clearTokens();
+      api.logger.info("sil_whoami_must_reregister", { cause: recovered.reason });
+      return mustReregister();
+    case "second_unauthorized":
+      // A freshly-rotated token STILL rejected is structurally dead — terminal,
+      // never another refresh. Clear the dead pair.
+      clearTokens();
+      api.logger.info("sil_whoami_must_reregister", { cause: "retry_unauthorized" });
+      return mustReregister();
+    case "retryable":
+      api.logger.info("sil_whoami_refresh_retryable", {});
+      return transient();
+  }
+}
+
+/** The web origin is fixed for the process: its override is warned about once. */
+let webOriginWarned = false;
+
+/** Map a non-401 identity outcome to its answer. */
+function identityBody(
   api: PluginAPI,
   outcome: IdentityOutcome,
-  keep: (body: Record<string, unknown>) => void,
-) {
+): StatusBody {
   switch (outcome.kind) {
-    case "ok": {
-      const body = { status: "ok", ...outcome.identity };
-      keep(body);
-      return jsonResult(body, ...wiringAdvisoryBlocks(api));
-    }
+    case "ok":
+      return { status: "ok", ...outcome.identity };
     case "invalid_request":
       api.logger.info("sil_whoami_invalid_request", {});
-      return jsonResult({ status: "invalid_request", message: outcome.message });
+      return { status: "invalid_request", message: outcome.message };
     case "forbidden":
       // A token that maps to no account is structurally dead, so clear it or the
       // sil_register recovery answers `already_registered` and strands the buyer.
@@ -239,14 +249,14 @@ function identityOutcomeToResult(
 
 /** Not registered: a distinct, actionable outcome naming the recovery tool. No
  * identity fields (name/address) so the agent can't mistake it for a read. */
-function notRegistered() {
-  return jsonResult({
+function notRegistered(): StatusBody {
+  return {
     status: "not_registered",
     message:
       "Not registered on sil. Run sil_register to authenticate, then call"
       + " sil_whoami again.",
     recovery: "sil_register",
-  });
+  };
 }
 
 /**
@@ -254,8 +264,8 @@ function notRegistered() {
  * because the recovery differs: a bare "run sil_register" fails to persist again
  * and loops, so `error` names the path and cause to fix first.
  */
-function persistenceFailed(error: string) {
-  return jsonResult({
+function persistenceFailed(error: string): StatusBody {
+  return {
     status: "persistence_failed",
     message:
       "Registration authenticated but the credentials could NOT be written to"
@@ -264,38 +274,38 @@ function persistenceFailed(error: string) {
       + " then run sil_register again.",
     error,
     recovery: "sil_register",
-  });
+  };
 }
 
 /** Terminal: the session is fully expired (refresh rejected). Re-register. */
-function mustReregister() {
-  return jsonResult({
+function mustReregister(): StatusBody {
+  return {
     status: "must_reregister",
     message:
       "Your sil session has expired. Run sil_register to sign in again, then"
       + " call sil_whoami again.",
     recovery: "sil_register",
-  });
+  };
 }
 
 /** Terminal-but-distinct: the token is valid but the user isn't provisioned (or
  * a principal mismatch). Refreshing would not help — guide the right recovery. */
-function forbidden(reason: string) {
+function forbidden(reason: string): StatusBody {
   const message =
     reason === "user_not_provisioned"
       ? "Your sil account is not fully set up. Complete onboarding (run"
         + " sil_register) and try again."
       : "sil rejected this request (" + reason + "). Run sil_register to"
         + " re-establish your session, then try again.";
-  return jsonResult({ status: "forbidden", reason, message, recovery: "sil_register" });
+  return { status: "forbidden", reason, message, recovery: "sil_register" };
 }
 
 /** Transient: a network/5xx blip — try again, NOT a re-register (false terminal). */
-function transient() {
-  return jsonResult({
+function transient(): StatusBody {
+  return {
     status: "retryable",
     message: "sil is temporarily unavailable. Please try sil_whoami again.",
-  });
+  };
 }
 
 /** The terminal step shape carried through the poller to `onDone`. `persist_failed`

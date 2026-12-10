@@ -1,9 +1,9 @@
-# Where these twenty-six files come from
+# Where these thirty-two files come from
 
 Copied verbatim from `sil-services` `packages/schemas/schema/`, commit
-`c477f13a` (`goal/sil-answers-arrive-whole`, `dev` taken in). One request and one response artifact per
-`shopping_*` tool, plus `sil-whoami-*`; each is `JSON.stringify` of the TypeBox object the
-API serialises against.
+`d5c6d5b2` (`iter/studio-tells-you-when/5`). One request and one response artifact per
+sil-api route a tool calls (`shopping_watchlist` calls three), plus `sil-whoami-*`; each is
+`JSON.stringify` of the TypeBox object the API serialises against.
 
 **Re-copy, never hand-edit.** A local edit is drift the moment the sibling moves, and the
 plugin registers these bytes as each tool's `parameters` — an edited artifact is a

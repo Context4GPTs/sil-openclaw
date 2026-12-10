@@ -26,6 +26,8 @@
       "shopping_user_forget",
       "shopping_user_read",
       "shopping_user_remember",
+      "shopping_watchlist",
+      "shopping_watchlist_check",
       "sil_doctor",
       "sil_register",
       "sil_whoami"
@@ -44,6 +46,11 @@
         "type": "string",
         "format": "uri",
         "description": "Override for the sil-api origin (the domain service — sil_whoami's identity read). Distinct from sil_web_url (sil-web). Falls back to the SIL_API_URL env var, then https://sil-api.4gpts.com. Set this at deploy to pin the sil-api host (or to the same origin as sil_web_url if a single gateway fronts both)."
+      },
+      "studio_url": {
+        "type": "string",
+        "format": "uri",
+        "description": "Studio's origin, for the link to the conversation in a watchlist email. Falls back to the STUDIO_URL env var, then none: the email carries no link. https, or http on loopback; no path."
       }
     }
   },
@@ -58,6 +65,12 @@
       "label": "sil-api URL (identity)",
       "help": "The sil-api origin — sil_whoami reads the user's identity here. Distinct from the sil-web URL. Override for staging or self-hosted deployments.",
       "placeholder": "https://sil-api.4gpts.com",
+      "advanced": true
+    },
+    "studio_url": {
+      "label": "Studio URL",
+      "help": "Where the buyer's Studio is served. A watchlist email links to its conversation there.",
+      "placeholder": "https://studio.example.com",
       "advanced": true
     }
   }

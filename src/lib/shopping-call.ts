@@ -12,6 +12,7 @@ import {
   callShopping,
   refreshAndRetryOnce,
   type Caller,
+  type OkBody,
   type ShoppingOutcome,
   type ShoppingRoute,
 } from "./sil-client.js";
@@ -48,6 +49,9 @@ export type RefusalStatus =
   | "forbidden"
   | "retryable";
 
+/** Any answer a call hands back: sil's body or a refusal, read by its `status`. */
+export type StatusBody = { status: string } & Record<string, unknown>;
+
 export interface RefusalBody extends Record<string, unknown> {
   status: RefusalStatus;
   message: string;
@@ -55,7 +59,7 @@ export interface RefusalBody extends Record<string, unknown> {
 
 /** The API's own 200 body, or the refusal to hand over as it stands. */
 export type CallResult =
-  | { kind: "ok"; body: Record<string, unknown> }
+  | { kind: "ok"; body: OkBody }
   | { kind: "refused"; body: RefusalBody };
 
 function refused(body: RefusalBody): CallResult {
@@ -114,6 +118,10 @@ function mapOutcome(api: PluginAPI, call: ShoppingCall, outcome: ShoppingOutcome
       return refused(forbiddenResult(api, call.name, outcome.reason));
     case "retryable":
       api.logger.info(`${call.name}_retryable`, outcome.source ? { source: outcome.source } : {});
+      // sil's own words when it named the retry: they say what to do first.
+      if (outcome.message !== undefined) {
+        return refused({ status: "retryable", message: outcome.message });
+      }
       return refused(transient(call.name, outcome.source, outcome.detail));
     case "unauthorized":
       // Structurally unreachable past the 401 choreography, kept exhaustive so a

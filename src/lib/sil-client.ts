@@ -43,8 +43,9 @@
  *     any other 4xx                                       → invalid_request (sil's message)
  *     5xx / network / abort                               → retryable
  *
- * Shopping routes: 404 → not_found; 408/429 → retryable; any other 4xx but 401/403 →
- * invalid_request, carrying sil's message: sil refused THIS request, so it is not retried.
+ * Shopping routes: 404 → not_found; 408/429 → retryable; 409 `retryable` → retryable with
+ * sil's message (read again, then retry); any other 4xx but 401/403 → invalid_request,
+ * carrying sil's message: sil refused THIS request, so it is not retried.
  *
  * THE SHOPPING WIRE IS NOT MIRRORED HERE. Each tool's request shape is the committed
  * artifact under `schema/`, registered as the tool's own `parameters`; each 200 body is
@@ -80,7 +81,7 @@ import { readTokens, writeTokens } from "./credentials.js";
 /** Per-request timeout: a stalled endpoint must not wedge a call forever. 45 s for every
  * route that answers from what sil already holds — at 15 s the plugin refused 7 of 12 live
  * calls sil-api went on to finish (2026-09-15). */
-const REQUEST_TIMEOUT_MS = 45_000;
+export const REQUEST_TIMEOUT_MS = 45_000;
 
 /** The user identity sil-web returns inside a successful claim. */
 export interface ClaimedUser {
@@ -162,12 +163,12 @@ export interface ShoppingRoute {
  * sole refresh trigger; `forbidden` is terminal (a refresh cannot provision a user).
  */
 export type ShoppingOutcome =
-  | { kind: "ok"; body: Record<string, unknown> }
+  | { kind: "ok"; body: OkBody }
   | { kind: "unauthorized" }
   | { kind: "forbidden"; reason: string }
   | { kind: "invalid_request"; message: string }
   | { kind: "not_found"; message: string }
-  | { kind: "retryable"; source?: string; detail?: string };
+  | { kind: "retryable"; source?: string; detail?: string; message?: string };
 
 /**
  * Classify a shopping response. One classifier for all ten routes — the contract
@@ -184,16 +185,22 @@ function classifyShoppingResponse(status: number, body: unknown): ShoppingOutcom
   if (status === 403) return { kind: "forbidden", reason: extractForbiddenReason(body) };
   if (status === 404) return { kind: "not_found", message: extractApiError(body).message };
   if (status === 408 || status === 429) return retryableFromBody(body);
-  // 400, 409 `full`, 410 retired, 426 plugin too old: the same call again cannot pass.
-  if (status >= 400 && status < 500) {
-    return { kind: "invalid_request", message: extractApiError(body).message };
+  // A 409 sil names `retryable` (a write that raced another) passes once read again.
+  const refusal = extractApiError(body);
+  if (status === 409 && refusal.error === "retryable") {
+    return { kind: "retryable", message: refusal.message };
   }
+  // 400, 409 `full`, 410 retired, 426 plugin too old: the same call again cannot pass.
+  if (status >= 400 && status < 500) return { kind: "invalid_request", message: refusal.message };
   if (status !== 200) return retryableFromBody(body);
 
   const envelope = asRecord(body);
   if (envelope === null || envelope["status"] !== "ok") return { kind: "retryable" };
-  return { kind: "ok", body: envelope };
+  return { kind: "ok", body: { ...envelope, status: "ok" } };
 }
+
+/** A 200 the API means as an answer: the one field the plugin reads, typed. */
+export type OkBody = { status: "ok" } & Record<string, unknown>;
 
 /**
  * Classify a claim response from its HTTP status AND body. The discriminant for
