@@ -1,5 +1,8 @@
-/** The most bytes read of one answer; sil's largest is a small fraction of it. */
-export const MAX_RESPONSE_BYTES = 1_048_576;
+/** The most bytes read of one answer; sil's largest is a small fraction of it. `SIL_MAX_RESPONSE_BYTES`
+ * may only lower it: the stage does, so a real answer meets the refusal aria is measured on. */
+const CEILING = 1_048_576;
+const lowered = Number(process.env["SIL_MAX_RESPONSE_BYTES"]);
+export const MAX_RESPONSE_BYTES = Number.isSafeInteger(lowered) && lowered > 0 ? Math.min(lowered, CEILING) : CEILING;
 
 /** An answer past MAX_RESPONSE_BYTES: asking again cannot pass, so callers tell it apart. */
 export class AnswerTooLarge extends Error {

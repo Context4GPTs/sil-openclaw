@@ -19,7 +19,8 @@ release (`clawhub package publish --changelog`). See [README](./README.md#releas
   configured sil could hold a call open or fill the gateway's memory. The limit now covers the whole answer, and
   reading stops past 1 MiB. A stalled answer, or one cut off mid-read whatever its status, ends the call as sil
   unreachable, which aria may retry; one past 1 MiB is refused as `invalid_request`, asking for less, and logged
-  with its size. The ClawHub version check reads its answer under the same cap.
+  with its size. The ClawHub version check reads its answer under the same cap. `SIL_MAX_RESPONSE_BYTES` may lower
+  the cap, never raise it.
 
 ## [0.8.9] - 2026-12-10
 
