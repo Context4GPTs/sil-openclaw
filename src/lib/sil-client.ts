@@ -79,14 +79,12 @@
 import { refusalCodeOf, type RefusalCode } from "./refusal-codes.js";
 import { getWebUrl } from "./config.js";
 import { readTokens, writeTokens } from "./credentials.js";
+import { AnswerTooLarge, MAX_RESPONSE_BYTES, readJson } from "./bounded-read.js";
 
-/** Per-request timeout: a stalled endpoint must not wedge a call forever. 45 s for every
+/** Per-request timeout, over the answer's body as well: a stalled endpoint must not wedge a call. 45 s for every
  * route that answers from what sil already holds — at 15 s the plugin refused 7 of 12 live
  * calls sil-api went on to finish (2026-09-15). */
 export const REQUEST_TIMEOUT_MS = 45_000;
-
-/** The most bytes read of one answer; sil's largest is a small fraction of it. */
-export const MAX_RESPONSE_BYTES = 1_048_576;
 
 /** The user identity sil-web returns inside a successful claim. */
 export interface ClaimedUser {
@@ -178,7 +176,7 @@ export type ShoppingOutcome =
   | { kind: "ok"; body: OkBody }
   | { kind: "unauthorized" }
   | { kind: "forbidden"; reason: string }
-  | { kind: "invalid_request"; refusal: ApiRefusal }
+  | { kind: "invalid_request"; refusal: ApiRefusal; tooLarge?: number }
   | { kind: "not_found"; refusal: ApiRefusal }
   | { kind: "retryable"; source?: string; detail?: string; refusal?: ApiRefusal };
 
@@ -406,8 +404,16 @@ export async function callShopping(
   try {
     const res = await request(url, route.method, headers, route.method === "GET" ? undefined : args);
     return classifyShoppingResponse(res.status, res.body);
-  } catch {
-    return { kind: "retryable" };
+  } catch (error) {
+    if (!(error instanceof AnswerTooLarge)) return { kind: "retryable" };
+    return {
+      kind: "invalid_request",
+      tooLarge: error.bytes,
+      refusal: {
+        code: "invalid_request",
+        message: `sil's answer passed ${MAX_RESPONSE_BYTES} bytes, the most read of one: ask for less.`,
+      },
+    };
   }
 }
 
@@ -748,7 +754,7 @@ function asRecord(value: unknown): Record<string, unknown> | null {
 
 /** One call to sil, its answer read whole within REQUEST_TIMEOUT_MS: the deadline
  * covers the body as well as the headers. Throws on a network error, the deadline or
- * an answer past MAX_RESPONSE_BYTES. Header values are never logged. */
+ * an answer past MAX_RESPONSE_BYTES (AnswerTooLarge). Header values are never logged. */
 async function request(
   url: string,
   method: "GET" | "POST",
@@ -767,37 +773,6 @@ async function request(
     return { status: res.status, body: await readJson(res) };
   } finally {
     clearTimeout(timer);
-  }
-}
-
-/** The answer parsed as JSON, or null when it is not JSON. Throws past
- * MAX_RESPONSE_BYTES, having stopped reading there. */
-export async function readJson(res: Response): Promise<unknown> {
-  const declared = Number(res.headers.get("content-length"));
-  if (declared > MAX_RESPONSE_BYTES) {
-    await res.body?.cancel();
-    throw new Error(`answer of ${declared} bytes is past ${MAX_RESPONSE_BYTES}`);
-  }
-  if (res.body === null) return null;
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let text = "";
-  let size = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.byteLength;
-    if (size > MAX_RESPONSE_BYTES) {
-      await reader.cancel();
-      throw new Error(`answer is past ${MAX_RESPONSE_BYTES} bytes`);
-    }
-    text += decoder.decode(value, { stream: true });
-  }
-  text += decoder.decode();
-  try {
-    return JSON.parse(text);
-  } catch {
-    return null;
   }
 }
 

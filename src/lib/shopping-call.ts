@@ -129,7 +129,10 @@ function mapOutcome(api: PluginAPI, call: ShoppingCall, outcome: ShoppingOutcome
     case "ok":
       return { kind: "ok", body: outcome.body };
     case "invalid_request":
-      api.logger.info(`${call.name}_invalid_request`, { code: outcome.refusal.code });
+      api.logger.info(`${call.name}_invalid_request`, {
+        code: outcome.refusal.code,
+        ...(outcome.tooLarge !== undefined ? { answer_too_large: outcome.tooLarge } : {}),
+      });
       return refused(refusal(outcome.refusal));
     case "not_found":
       api.logger.info(`${call.name}_not_found`, { code: outcome.refusal.code });

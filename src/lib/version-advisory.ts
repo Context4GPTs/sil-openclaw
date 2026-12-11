@@ -24,7 +24,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import type { Finding } from "./findings.js";
-import { readJson } from "./sil-client.js";
+import { readJson } from "./bounded-read.js";
 
 /**
  * The published-version authority. A doctor running inside OpenClaw is a
