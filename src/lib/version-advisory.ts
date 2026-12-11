@@ -24,6 +24,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import type { Finding } from "./findings.js";
+import { readJson } from "./sil-client.js";
 
 /**
  * The published-version authority. A doctor running inside OpenClaw is a
@@ -56,16 +57,12 @@ const PACKAGE_JSON_PATH = join(
   "package.json",
 );
 
-/**
- * The minimal `fetch` shape the probe needs — the seam that lets a test drive an
- * up-to-date / newer / erroring / STALLING channel without a live network. A
- * probe hardwired to global `fetch` makes the timeout branch untestable and
- * drags live ClawHub into CI. Global `fetch` satisfies this structurally.
- */
+/** The `fetch` the probe calls: a seam to drive a newer, erroring or stalling channel
+ * without the live network. */
 export type FetchLike = (
   input: string,
   init: { signal: AbortSignal; headers: Record<string, string>; redirect: "error" },
-) => Promise<{ ok: boolean; status: number; json: () => Promise<unknown> }>;
+) => Promise<Response>;
 
 /**
  * The installed version, read locally on every run.
@@ -181,7 +178,7 @@ export async function probeLatestVersion(
       redirect: "error",
     });
     if (!res.ok) return null;
-    const body: unknown = await res.json();
+    const body = await readJson(res);
     const pkg = (body as {
       package?: { latestVersion?: unknown; tags?: { latest?: unknown } } | null;
     })?.package;

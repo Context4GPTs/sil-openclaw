@@ -85,6 +85,9 @@ import { readTokens, writeTokens } from "./credentials.js";
  * calls sil-api went on to finish (2026-09-15). */
 export const REQUEST_TIMEOUT_MS = 45_000;
 
+/** The most bytes read of one answer; sil's largest is a small fraction of it. */
+export const MAX_RESPONSE_BYTES = 1_048_576;
+
 /** The user identity sil-web returns inside a successful claim. */
 export interface ClaimedUser {
   id: string;
@@ -318,14 +321,12 @@ export async function claimSession(
   verifier: string,
 ): Promise<ClaimOutcome> {
   const url = `${stripTrailingSlash(apiUrl)}/api/v1/sessions/${sessionId}/claim`;
-  let res: Response;
   try {
-    res = await postJson(url, { code_verifier: verifier });
+    const res = await request(url, "POST", {}, { code_verifier: verifier });
+    return classifyClaimResponse(res.status, res.body);
   } catch {
     return { kind: "retryable" };
   }
-  const body = await readJsonBody(res);
-  return classifyClaimResponse(res.status, body);
 }
 
 /**
@@ -337,14 +338,12 @@ export async function refreshSession(
   refreshToken: string,
 ): Promise<RefreshOutcome> {
   const url = `${stripTrailingSlash(apiUrl)}/api/v1/auth/refresh`;
-  let res: Response;
   try {
-    res = await postJson(url, { refresh_token: refreshToken });
+    const res = await request(url, "POST", {}, { refresh_token: refreshToken });
+    return classifyRefreshResponse(res.status, res.body);
   } catch {
     return { kind: "retryable" };
   }
-  const body = await readJsonBody(res);
-  return classifyRefreshResponse(res.status, body);
 }
 
 /**
@@ -362,14 +361,12 @@ export async function fetchIdentity(
   attempt: 1 | 2,
 ): Promise<IdentityOutcome> {
   const url = `${stripTrailingSlash(silApiUrl)}/identity`;
-  let res: Response;
   try {
-    res = await getJson(url, { authorization: `Bearer ${token}`, ...callerHeaders(caller, attempt) });
+    const res = await request(url, "GET", { authorization: `Bearer ${token}`, ...callerHeaders(caller, attempt) });
+    return classifyIdentityResponse(res.status, res.body);
   } catch {
     return { kind: "retryable" };
   }
-  const body = await readJsonBody(res);
-  return classifyIdentityResponse(res.status, body);
 }
 
 /**
@@ -406,17 +403,12 @@ export async function callShopping(
 
   const url = `${stripTrailingSlash(silApiUrl)}${path}`;
   const headers = { authorization: `Bearer ${token}`, ...callerHeaders(caller, attempt) };
-  let res: Response;
   try {
-    const timeoutMs = REQUEST_TIMEOUT_MS;
-    res =
-      route.method === "GET"
-        ? await getJson(url, headers, timeoutMs)
-        : await postJson(url, args, headers, timeoutMs);
+    const res = await request(url, route.method, headers, route.method === "GET" ? undefined : args);
+    return classifyShoppingResponse(res.status, res.body);
   } catch {
     return { kind: "retryable" };
   }
-  return classifyShoppingResponse(res.status, await readJsonBody(res));
 }
 
 /** Who is making a call to sil-api, which refuses one that does not say. */
@@ -754,56 +746,56 @@ function asRecord(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
-/** POST a JSON body with a hard per-request timeout (AbortController). Extra
- * headers (e.g. an Authorization bearer) merge over the JSON content-type; the
- * header values are passed straight to fetch and never logged. */
-async function postJson(
+/** One call to sil, its answer read whole within REQUEST_TIMEOUT_MS: the deadline
+ * covers the body as well as the headers. Throws on a network error, the deadline or
+ * an answer past MAX_RESPONSE_BYTES. Header values are never logged. */
+async function request(
   url: string,
-  body: Record<string, unknown>,
-  extraHeaders?: Record<string, string>,
-  timeoutMs: number = REQUEST_TIMEOUT_MS,
-): Promise<Response> {
+  method: "GET" | "POST",
+  headers: Record<string, string>,
+  body?: Record<string, unknown>,
+): Promise<{ status: number; body: unknown }> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
-    return await fetch(url, {
-      method: "POST",
-      headers: { "content-type": "application/json", ...extraHeaders },
-      body: JSON.stringify(body),
+    const res = await fetch(url, {
+      method,
+      headers: body === undefined ? headers : { "content-type": "application/json", ...headers },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       signal: controller.signal,
     });
+    return { status: res.status, body: await readJson(res) };
   } finally {
     clearTimeout(timer);
   }
 }
 
-/** GET with a hard per-request timeout (AbortController), sharing `postJson`'s
- * timeout and never-log-the-token invariants. Sends NO `content-type` and NO
- * body — a GET body is at best ignored and in strict fetch environments throws,
- * and the sil-api self-read derives its principal from the Bearer JWT, not a
- * body. Extra headers (e.g. an Authorization bearer) are passed straight to
- * fetch and never logged. */
-async function getJson(
-  url: string,
-  extraHeaders?: Record<string, string>,
-  timeoutMs: number = REQUEST_TIMEOUT_MS,
-): Promise<Response> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    return await fetch(url, {
-      method: "GET",
-      headers: { ...extraHeaders },
-      signal: controller.signal,
-    });
-  } finally {
-    clearTimeout(timer);
+/** The answer parsed as JSON, or null when it is not JSON. Throws past
+ * MAX_RESPONSE_BYTES, having stopped reading there. */
+export async function readJson(res: Response): Promise<unknown> {
+  const declared = Number(res.headers.get("content-length"));
+  if (declared > MAX_RESPONSE_BYTES) {
+    await res.body?.cancel();
+    throw new Error(`answer of ${declared} bytes is past ${MAX_RESPONSE_BYTES}`);
   }
-}
-
-async function readJsonBody(res: Response): Promise<unknown> {
+  if (res.body === null) return null;
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > MAX_RESPONSE_BYTES) {
+      await reader.cancel();
+      throw new Error(`answer is past ${MAX_RESPONSE_BYTES} bytes`);
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+  text += decoder.decode();
   try {
-    return await res.json();
+    return JSON.parse(text);
   } catch {
     return null;
   }

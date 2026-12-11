@@ -10,6 +10,14 @@ release (`clawhub package publish --changelog`). See [README](./README.md#releas
 
 ## [Unreleased]
 
+### Security
+
+- **sil's answer is read within the time limit, and only up to 1 MiB.** The 45-second limit ended once the answer's
+  headers arrived, and its body was then read with no limit of time or size, so a stalled or endless answer from the
+  configured sil could hold a call open or fill the gateway's memory. The limit now covers the whole answer, and
+  reading stops past 1 MiB; either ends the call as sil unreachable, which aria may retry. The ClawHub version check
+  reads its answer under the same cap.
+
 ## [0.8.9] - 2026-12-10
 
 ### Security
