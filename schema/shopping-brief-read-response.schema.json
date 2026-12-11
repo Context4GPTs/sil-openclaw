@@ -13,7 +13,7 @@
         "status": {
           "type": "string",
           "const": "ok",
-          "description": "Reads the answer. Every other status arrives as an error body carrying recovery."
+          "description": "Reads the answer. Every other status arrives as an error body saying why."
         },
         "brief": {
           "type": "object",
@@ -216,7 +216,7 @@
         "status": {
           "type": "string",
           "const": "ok",
-          "description": "Reads the answer. Every other status arrives as an error body carrying recovery."
+          "description": "Reads the answer. Every other status arrives as an error body saying why."
         },
         "briefs": {
           "type": "array",

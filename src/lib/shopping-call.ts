@@ -28,8 +28,8 @@ export const DOMAIN_GET_ROUTE = {
 } as const;
 
 /**
- * What the agent runs next on a 404 that sil named no recovery for. Only that: a status earns
- * a fixed next call only when its cause is unambiguous; any other refusal's next move is sil's.
+ * What the agent runs next on a 404. Only that: a status earns a fixed next call only when its
+ * cause is unambiguous; any other refusal's message says how to send it right.
  */
 export type RefusalRecovery = Partial<Record<"not_found", string>>;
 
@@ -163,12 +163,11 @@ function notRegistered(tool: string): RefusalBody {
 }
 
 /**
- * A refusal the route made before it spent, surfaced VERBATIM: sil's code is the status, its
- * message names the offender and its recovery is the next call — never rewritten or matched
- * on here. Terminal but NOT retryable. The tool's own recovery stands in only where sil gave none.
+ * A refusal the route made before it spent: sil's code is the status and its message, verbatim,
+ * names the offender — never rewritten or matched on here. Terminal but NOT retryable. The
+ * `recovery` is only ever this tool's own next call.
  */
-function refusal(from: ApiRefusal, fallback?: string): RefusalBody {
-  const recovery = from.recovery ?? fallback;
+function refusal(from: ApiRefusal, recovery?: string): RefusalBody {
   return {
     status: from.code,
     message: from.message,

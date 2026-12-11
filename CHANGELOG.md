@@ -10,6 +10,13 @@ release (`clawhub package publish --changelog`). See [README](./README.md#releas
 
 ## [Unreleased]
 
+### Security
+
+- **The next call aria is told to make is only ever one of the plugin's own tools.** A refusal's `recovery` was copied
+  from sil's answer, and the skill told aria to follow it, so text from the configured sil could reach her as a step
+  to take. The plugin no longer reads one from sil: a `recovery` names `sil_register` or the tool to call after a
+  `not_found`, set here. sil says how to send a refused call right in its `message`, which aria reads as before.
+
 ## [0.8.10] - 2026-12-11
 
 ### Security
