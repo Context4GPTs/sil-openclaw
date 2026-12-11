@@ -10,6 +10,8 @@ release (`clawhub package publish --changelog`). See [README](./README.md#releas
 
 ## [Unreleased]
 
+## [0.8.10] - 2026-12-11
+
 ### Security
 
 - **sil's answer is read within the time limit, and only up to 1 MiB.** The 45-second limit ended once the answer's
