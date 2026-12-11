@@ -10,6 +10,8 @@ release (`clawhub package publish --changelog`). See [README](./README.md#releas
 
 ## [Unreleased]
 
+## [0.8.11] - 2026-12-11
+
 ### Security
 
 - **The next call aria is told to make is only ever one of the plugin's own tools.** A refusal's `recovery` was copied
