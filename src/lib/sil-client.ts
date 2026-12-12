@@ -45,8 +45,8 @@
  *
  * Shopping routes: 404 → not_found; 408/429 → retryable; 409 `retryable` → retryable (read
  * again, then retry); any other 4xx but 401/403 → invalid_request: sil refused THIS request,
- * so it is not retried. Every 4xx but 408/429 carries sil's refusal whole — its code, message
- * and recovery.
+ * so it is not retried. Every 4xx but 408/429 carries sil's refusal whole — its code and
+ * message.
  *
  * THE SHOPPING WIRE IS NOT MIRRORED HERE. Each tool's request shape is the committed
  * artifact under `schema/`, registered as the tool's own `parameters`; each 200 body is
@@ -151,7 +151,6 @@ export type IdentityOutcome =
 export interface ApiRefusal {
   readonly code: RefusalCode;
   readonly message: string;
-  readonly recovery?: string;
 }
 
 /**
@@ -717,19 +716,17 @@ function retryableFromBody(body: unknown): { kind: "retryable"; source?: string;
   return { kind: "retryable", source, detail };
 }
 
-/** sil-api's refusal, verbatim: its message names the offender and its recovery is the next
- * call, so neither is rewritten here. The defaults cover only a body that carried none. */
+/** sil-api's refusal: its message names the offender, verbatim. The next call is never read
+ * from sil: a `recovery` reaching the agent is one of this plugin's own tools. */
 function readApiRefusal(body: unknown): ApiRefusal {
   const obj = asRecord(body);
   const text = (key: string): string | undefined => {
     const value = obj?.[key];
     return typeof value === "string" && value.length > 0 ? value : undefined;
   };
-  const recovery = text("recovery");
   return {
     code: refusalCodeOf(text("error")),
     message: text("message") ?? "sil rejected this request and gave no reason.",
-    ...(recovery !== undefined ? { recovery } : {}),
   };
 }
 
