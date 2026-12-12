@@ -158,16 +158,22 @@ function mapOutcome(api: PluginAPI, call: ShoppingCall, outcome: ShoppingOutcome
 /** The body's `tips`, each code in the tool's words. A code the tool has no words for is
  * dropped: an unknown tip teaches nothing, and sil's own string is never handed on. */
 function worded(api: PluginAPI, call: ShoppingCall, body: OkBody): OkBody {
-  if (!Array.isArray(body["tips"])) return body;
-  const tips = (body["tips"] as unknown[]).flatMap((entry) => {
+  if (!("tips" in body)) return body;
+  const { tips: sent, ...rest } = body;
+  const tips = (Array.isArray(sent) ? sent : [sent]).flatMap((entry: unknown) => {
     const { id, tip } = (entry ?? {}) as Record<string, unknown>;
     const words = typeof tip === "string" ? call.tips?.[tip] : undefined;
-    if (words !== undefined && typeof id === "string") return [{ id, tip: words }];
-    api.logger.warn(`${call.name}_tip_unknown`, { tip: typeof tip === "string" ? tip.slice(0, 64) : typeof tip });
-    return [];
+    if (words === undefined) {
+      api.logger.warn(`${call.name}_tip_unknown`, { tip: typeof tip === "string" ? tip.slice(0, 64) : typeof tip });
+      return [];
+    }
+    if (typeof id !== "string") {
+      api.logger.warn(`${call.name}_tip_without_id`, { tip });
+      return [];
+    }
+    return [{ id, tip: words }];
   });
-  const { tips: _sil, ...rest } = body;
-  return tips.length === 0 ? rest as OkBody : { ...rest, tips } as OkBody;
+  return tips.length === 0 ? rest : { ...rest, tips };
 }
 
 /** Not registered: a distinct, actionable outcome naming the recovery tool, with
