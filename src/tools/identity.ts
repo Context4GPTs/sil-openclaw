@@ -232,7 +232,6 @@ function identityBody(
       return {
         status: outcome.refusal.code,
         message: outcome.refusal.message,
-        ...(outcome.refusal.recovery !== undefined ? { recovery: outcome.refusal.recovery } : {}),
       };
     case "forbidden":
       // A token that maps to no account is structurally dead, so clear it or the

@@ -68,12 +68,7 @@
     "message": {
       "type": "string",
       "minLength": 1,
-      "description": "Says what was refused and why."
-    },
-    "recovery": {
-      "type": "string",
-      "minLength": 1,
-      "description": "Names what the agent does next."
+      "description": "Says what was refused, why, and how to send it right."
     }
   }
 }

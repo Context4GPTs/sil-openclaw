@@ -28,16 +28,20 @@ export const DOMAIN_GET_ROUTE = {
 } as const;
 
 /**
- * What the agent runs next on a 404 that sil named no recovery for. Only that: a status earns
- * a fixed next call only when its cause is unambiguous; any other refusal's next move is sil's.
+ * What the agent runs next on a 404. Only that: a status earns a fixed next call only when its
+ * cause is unambiguous; any other refusal's message says how to send it right.
  */
 export type RefusalRecovery = Partial<Record<"not_found", string>>;
+
+/** A tip sil names by code, in this tool's own words: sil never words what the agent does next. */
+export type TipWords = Readonly<Record<string, string>>;
 
 /** A route, under the NAME of the tool the agent called: every log marker and every
  * recovery hint names that tool, never the route behind it. */
 export interface ShoppingCall extends ShoppingRoute {
   readonly name: string;
   readonly recovery?: RefusalRecovery;
+  readonly tips?: TipWords;
   /** sil answers a repeat of one tool call with what the first did, so a lost answer is re-asked. */
   readonly replays?: true;
 }
@@ -127,7 +131,7 @@ async function replayLost(
 function mapOutcome(api: PluginAPI, call: ShoppingCall, outcome: ShoppingOutcome): CallResult {
   switch (outcome.kind) {
     case "ok":
-      return { kind: "ok", body: outcome.body };
+      return { kind: "ok", body: worded(api, call, outcome.body) };
     case "invalid_request":
       api.logger.info(`${call.name}_invalid_request`, {
         code: outcome.refusal.code,
@@ -151,6 +155,27 @@ function mapOutcome(api: PluginAPI, call: ShoppingCall, outcome: ShoppingOutcome
   }
 }
 
+/** The body's `tips`, each code in the tool's words. A code the tool has no words for is
+ * dropped: an unknown tip teaches nothing, and sil's own string is never handed on. */
+function worded(api: PluginAPI, call: ShoppingCall, body: OkBody): OkBody {
+  if (!("tips" in body)) return body;
+  const { tips: sent, ...rest } = body;
+  const tips = (Array.isArray(sent) ? sent : [sent]).flatMap((entry: unknown) => {
+    const { id, tip } = (entry ?? {}) as Record<string, unknown>;
+    const words = typeof tip === "string" ? call.tips?.[tip] : undefined;
+    if (words === undefined) {
+      api.logger.warn(`${call.name}_tip_unknown`, { tip: typeof tip === "string" ? tip.slice(0, 64) : typeof tip });
+      return [];
+    }
+    if (typeof id !== "string") {
+      api.logger.warn(`${call.name}_tip_without_id`, { tip });
+      return [];
+    }
+    return [{ id, tip: words }];
+  });
+  return tips.length === 0 ? rest : { ...rest, tips };
+}
+
 /** Not registered: a distinct, actionable outcome naming the recovery tool, with
  * no results field the agent could mistake for an empty answer. */
 function notRegistered(tool: string): RefusalBody {
@@ -163,12 +188,11 @@ function notRegistered(tool: string): RefusalBody {
 }
 
 /**
- * A refusal the route made before it spent, surfaced VERBATIM: sil's code is the status, its
- * message names the offender and its recovery is the next call — never rewritten or matched
- * on here. Terminal but NOT retryable. The tool's own recovery stands in only where sil gave none.
+ * A refusal the route made before it spent: sil's code is the status and its message, verbatim,
+ * names the offender — never rewritten or matched on here. Terminal but NOT retryable. The
+ * `recovery` is only ever this tool's own next call.
  */
-function refusal(from: ApiRefusal, fallback?: string): RefusalBody {
-  const recovery = from.recovery ?? fallback;
+function refusal(from: ApiRefusal, recovery?: string): RefusalBody {
   return {
     status: from.code,
     message: from.message,

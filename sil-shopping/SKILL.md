@@ -149,8 +149,8 @@ counts. To erase, say what goes, wait for their yes, `shopping_user_forget`.
 
 - Price history, sizing charts, local rules, services nearby: sil holds none; say how to settle it. Never
   shop the web for it, and never give a web page as sil's.
-- Every answer carries a `status`. On anything but `ok`, say what happened and follow its `recovery`; never
-  improvise one. `not_registered` goes to `sil_register`.
+- Every answer carries a `status`. On anything but `ok`, say what happened, and fix what its `message` names before
+  you send again; a `recovery` names the sil tool to call next. Never improvise one. `not_registered` goes to `sil_register`.
 - When the buyer asks you to tell the people who build sil something, file it with shopping_feedback that turn,
   without asking first. When sil failed or answered wrong, or the buyer pushes back on what sil can't do or is
   frustrated with it, offer once to file it and file only on a yes; after a no, or when the answer gave them what

@@ -45,6 +45,11 @@ export const SHOPPING_TOOLS = [
     name: "shopping_user_remember",
     method: "POST",
     path: "/user/remember",
+    tips: {
+      owned_unlinked:
+        "kept without sil’s product id: find it by its name with shopping_search and resend this row"
+        + " with this `id` and `product`, sil’s id; if sil holds none, it stays kept by name",
+    },
     label: "Keep what lasts about the buyer",
     description:
       "Keep what will matter next time about the buyer in the turn you learn it, the first"
