@@ -45,8 +45,8 @@
  *
  * Shopping routes: 404 → not_found; 408/429 → retryable; 409 `retryable` → retryable (read
  * again, then retry); any other 4xx but 401/403 → invalid_request: sil refused THIS request,
- * so it is not retried. Every 4xx but 408/429 carries sil's refusal whole — its code, message
- * and recovery.
+ * so it is not retried. Every 4xx but 408/429 carries sil's refusal whole — its code and
+ * message.
  *
  * THE SHOPPING WIRE IS NOT MIRRORED HERE. Each tool's request shape is the committed
  * artifact under `schema/`, registered as the tool's own `parameters`; each 200 body is

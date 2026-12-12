@@ -33,11 +33,15 @@ export const DOMAIN_GET_ROUTE = {
  */
 export type RefusalRecovery = Partial<Record<"not_found", string>>;
 
+/** A tip sil names by code, in this tool's own words: sil never words what the agent does next. */
+export type TipWords = Readonly<Record<string, string>>;
+
 /** A route, under the NAME of the tool the agent called: every log marker and every
  * recovery hint names that tool, never the route behind it. */
 export interface ShoppingCall extends ShoppingRoute {
   readonly name: string;
   readonly recovery?: RefusalRecovery;
+  readonly tips?: TipWords;
   /** sil answers a repeat of one tool call with what the first did, so a lost answer is re-asked. */
   readonly replays?: true;
 }
@@ -127,7 +131,7 @@ async function replayLost(
 function mapOutcome(api: PluginAPI, call: ShoppingCall, outcome: ShoppingOutcome): CallResult {
   switch (outcome.kind) {
     case "ok":
-      return { kind: "ok", body: outcome.body };
+      return { kind: "ok", body: worded(api, call, outcome.body) };
     case "invalid_request":
       api.logger.info(`${call.name}_invalid_request`, {
         code: outcome.refusal.code,
@@ -149,6 +153,21 @@ function mapOutcome(api: PluginAPI, call: ShoppingCall, outcome: ShoppingOutcome
       // refactor cannot silently drop a variant.
       return refused(mustReregister(call.name));
   }
+}
+
+/** The body's `tips`, each code in the tool's words. A code the tool has no words for is
+ * dropped: an unknown tip teaches nothing, and sil's own string is never handed on. */
+function worded(api: PluginAPI, call: ShoppingCall, body: OkBody): OkBody {
+  if (!Array.isArray(body["tips"])) return body;
+  const tips = (body["tips"] as unknown[]).flatMap((entry) => {
+    const { id, tip } = (entry ?? {}) as Record<string, unknown>;
+    const words = typeof tip === "string" ? call.tips?.[tip] : undefined;
+    if (words !== undefined && typeof id === "string") return [{ id, tip: words }];
+    api.logger.warn(`${call.name}_tip_unknown`, { tip: typeof tip === "string" ? tip.slice(0, 64) : typeof tip });
+    return [];
+  });
+  const { tips: _sil, ...rest } = body;
+  return tips.length === 0 ? rest as OkBody : { ...rest, tips } as OkBody;
 }
 
 /** Not registered: a distinct, actionable outcome naming the recovery tool, with

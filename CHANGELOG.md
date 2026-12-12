@@ -19,6 +19,9 @@ release (`clawhub package publish --changelog`). See [README](./README.md#releas
   to take. The plugin no longer reads one from sil: a `recovery` names `sil_register` or the tool to call after a
   `not_found`, set here. sil's `message` names what was refused, and the skill has aria fix that and send again, as it
   already did for a refused keep.
+- **A tip's words are the plugin's.** sil answered an owned row kept without its product with a tip in its own words,
+  naming the call to make. sil now sends only the tip's code, `owned_unlinked`, and `shopping_user_remember` hands aria
+  the same sentence from its own words; a code it has no words for is dropped.
 
 ## [0.8.10] - 2026-12-11
 
