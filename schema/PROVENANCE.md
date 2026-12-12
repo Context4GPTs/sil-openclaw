@@ -1,7 +1,7 @@
 # Where these thirty-five files come from
 
 Copied verbatim from `sil-services` `packages/schemas/schema/`, commit
-`1fb0f8b7` (`fix/recovery-names-a-tool`, off dev). One request and one
+`683f6610` (`fix/recovery-names-a-tool`, off dev). One request and one
 response artifact per sil-api route a tool calls (`shopping_watchlist` calls three), plus
 `sil-whoami-*` and `sil-refusal`, the refusal every tool shares; each is
 `JSON.stringify` of the TypeBox object the API serialises against.

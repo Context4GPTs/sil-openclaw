@@ -78,8 +78,8 @@
           },
           "tip": {
             "type": "string",
-            "const": "owned_unlinked",
-            "description": "Names the fix, taught this turn."
+            "minLength": 1,
+            "description": "Teaches the fix: does it this turn."
           }
         },
         "additionalProperties": false
