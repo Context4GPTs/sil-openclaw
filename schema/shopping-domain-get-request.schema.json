@@ -11,7 +11,7 @@
       "type": "string",
       "pattern": "^[a-z0-9_]+(\\.[a-z0-9_]+)*$",
       "maxLength": 255,
-      "description": "Sends the leaf `shopping_domain_search` answered, or the kind above its leaves. A shelf, domain or top answers `not_a_leaf` naming leaves; an area sil does not carry yet `not_carried`."
+      "description": "Sends the leaf `shopping_domain_search` answered, or the kind above its leaves. A shelf, domain or top answers `not_a_leaf` naming leaves; a place with no product `not_carried`."
     },
     "query": {
       "type": "string",
